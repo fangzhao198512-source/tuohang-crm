@@ -455,7 +455,9 @@ define("PATCH /api/prospect-list/{id}/details", objectSchema(["company", "websit
 define("PATCH /api/prospect-list/batch", objectSchema(["ids", "action"], { ids: array(string({ minLength: 1 }), { minItems: 1, maxItems: 100 }), action: oneOf("mark-contactable", "exclude", "restore", "assign"), ownerId: string({ minLength: 1 }), reason: string({ maxLength: 255 }), requestId: string({ minLength: 1, maxLength: 120 }), effectiveAt: string({ format: "date-time" }) }), "批量处理候选客户；分配涉及人员目录且只允许主管或管理员执行。");
 define("POST /api/leadgen-catalog/products", objectSchema([
   "revision", "company_name", "display_name", "brand", "website", "description", "keywords",
-  "target_roles", "crm_product_ids", "max_new_reach_per_cycle", "status", "handoff_to", "primary_contact_note"
+  "target_roles", "crm_product_ids", "max_new_reach_per_cycle", "whatsapp_auto_first_message",
+  "whatsapp_first_message", "whatsapp_delay_min_minutes", "whatsapp_delay_max_minutes",
+  "status", "handoff_to", "primary_contact_note"
 ], {
   product_id: string({ pattern: "^[a-zA-Z0-9_-]{1,80}$" }),
   revision: string({ minLength: 1, maxLength: 128 }),
@@ -468,6 +470,10 @@ define("POST /api/leadgen-catalog/products", objectSchema([
   target_roles: array(string({ maxLength: 2000 }), { maxItems: 20 }),
   crm_product_ids: array(string({ maxLength: 100 }), { maxItems: 50 }),
   max_new_reach_per_cycle: integer({ minimum: 1, maximum: 5 }),
+  whatsapp_auto_first_message: boolean(),
+  whatsapp_first_message: string({ maxLength: 4000 }),
+  whatsapp_delay_min_minutes: integer({ minimum: 2, maximum: 60 }),
+  whatsapp_delay_max_minutes: integer({ minimum: 3, maximum: 120 }),
   status: oneOf("draft", "active", "paused"),
   handoff_to: string({ maxLength: 2000 }),
   primary_contact_note: string({ maxLength: 2000 })

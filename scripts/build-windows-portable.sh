@@ -24,14 +24,17 @@ die() { printf '[WINDOWS BUILD] ERROR: %s\n' "$*" >&2; exit 1; }
 
 verify_sha256() {
   local file="$1" expected="$2" actual
-  actual="$(shasum -a 256 "$file" | awk '{print $1}')"
+  actual="$(sha256sum "$file" | awk '{print $1}')"
   [[ "$actual" == "$expected" ]] || die "SHA256 不匹配：$file"
 }
 
 download_once() {
-  local url="$1" file="$2" sha="$3"
+  local url="$1" file="$2" sha="$3" actual=""
   mkdir -p "$(dirname "$file")"
-  if [[ -f "$file" ]] && verify_sha256 "$file" "$sha" 2>/dev/null; then return; fi
+  if [[ -f "$file" ]]; then
+    actual="$(sha256sum "$file" | awk '{print $1}')"
+    if [[ "$actual" == "$sha" ]]; then return 0; fi
+  fi
   rm -f "$file"
   curl --fail --location --retry 3 --connect-timeout 20 --output "$file" "$url"
   verify_sha256 "$file" "$sha"
@@ -39,14 +42,23 @@ download_once() {
 
 copy_tree() {
   local source="$1" destination="$2"
-  mkdir -p "$destination"
-  rsync -a --delete --exclude='.DS_Store' "$source/" "$destination/"
+  if command -v rsync >/dev/null 2>&1; then
+    mkdir -p "$destination"
+    rsync -a --delete --exclude='.DS_Store' "$source/" "$destination/"
+  else
+    rm -rf "$destination"
+    mkdir -p "$destination"
+    cp -a "$source/." "$destination/"
+    find "$destination" -name '.DS_Store' -delete
+  fi
 }
 
 extract_zip() {
   local archive="$1" destination="$2"
   if command -v bsdtar >/dev/null 2>&1; then
     bsdtar -xf "$archive" -C "$destination"
+  elif command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
   elif command -v python3 >/dev/null 2>&1; then
     python3 - "$archive" "$destination" <<'PY'
 import pathlib
@@ -95,9 +107,9 @@ PY
 [[ -f "$LICENSE_PUBLIC_KEY" ]] || die "正式客户包必须设置 TUOHANG_LICENSE_PUBLIC_KEY（Ed25519 公钥文件）"
 command -v node >/dev/null || die "构建机缺少 Node.js"
 command -v npm >/dev/null || die "构建机缺少 npm"
-command -v bsdtar >/dev/null || command -v python3 >/dev/null || die "构建机缺少 bsdtar 或 Python 3"
+command -v sha256sum >/dev/null || die "构建机缺少 sha256sum"
+command -v bsdtar >/dev/null || command -v unzip >/dev/null || command -v python3 >/dev/null || die "构建机缺少 bsdtar、unzip 或 Python 3"
 command -v zip >/dev/null || command -v python3 >/dev/null || die "构建机缺少 zip 或 Python 3"
-command -v rsync >/dev/null || die "构建机缺少 rsync"
 
 log "1/10 构建拓航 CRM、Communication、Integration Worker 与 Runner"
 cd "$PROJECT_ROOT"
@@ -111,7 +123,11 @@ else
 fi
 
 log "2/10 创建最小生产依赖树"
-rm -rf "$BUILD_ROOT"
+if [[ "${TUOHANG_REUSE_PRODUCTION_DEPS:-0}" == "1" ]]; then
+  rm -rf "$PACKAGE_ROOT" "$BUILD_ROOT/node-extract" "$BUILD_ROOT/mariadb-extract"
+else
+  rm -rf "$BUILD_ROOT"
+fi
 mkdir -p "$APP_ROOT" "$RUNTIME_ROOT" "$DIST_DIR" "$CACHE_ROOT"
 STAGING_DEPS="$BUILD_ROOT/production-dependencies"
 mkdir -p "$STAGING_DEPS"
@@ -135,10 +151,14 @@ fs.writeFileSync(targetPath, JSON.stringify({
   dependencies
 }, null, 2));
 NODE
-(
-  cd "$STAGING_DEPS"
-  PUPPETEER_SKIP_DOWNLOAD=true npm install --omit=dev --ignore-scripts --no-audit --no-fund --os=win32 --cpu=x64 --registry="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com}"
-)
+if [[ "${TUOHANG_REUSE_PRODUCTION_DEPS:-0}" == "1" && -d "$STAGING_DEPS/node_modules" ]]; then
+  log "复用已校验的 Windows 生产依赖树"
+else
+  (
+    cd "$STAGING_DEPS"
+    PUPPETEER_SKIP_DOWNLOAD=true npm install --omit=dev --ignore-scripts --no-audit --no-fund --os=win32 --cpu=x64 --registry="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com}"
+  )
+fi
 
 log "3/10 组装仅运行所需应用文件"
 mkdir -p "$APP_ROOT/backend/dist" "$APP_ROOT/frontend/dist" "$APP_ROOT/communication/dist" "$APP_ROOT/communication/dist-server" "$APP_ROOT/integration-worker/dist" "$APP_ROOT/runner/dist"
@@ -232,6 +252,8 @@ cp "$PROJECT_ROOT/scripts/windows/Stop-GoodJob.ps1" "$RUNTIME_ROOT/Stop-Tuohang.
 cp "$PROJECT_ROOT/scripts/windows/Diagnose-GoodJob.ps1" "$RUNTIME_ROOT/Diagnose-Tuohang.ps1"
 cp "$PROJECT_ROOT/scripts/windows/Update-GoodJob.ps1" "$RUNTIME_ROOT/Update-Tuohang.ps1"
 cp "$PROJECT_ROOT/scripts/windows/Start-GoodJob-Runner.ps1" "$RUNTIME_ROOT/Start-Tuohang-Runner.ps1"
+mkdir -p "$RUNTIME_ROOT/defaults"
+cp "$PROJECT_ROOT/scripts/packaging/leadgen_product_catalog.customer.yaml" "$RUNTIME_ROOT/defaults/product-catalog-template.yaml"
 for script in Start-Tuohang-All.ps1 Activate-Tuohang.ps1 Pair-TuohangRunner.ps1 Doctor-TuohangRunner.ps1 Install-Tuohang.ps1 verify-update-manifest.mjs; do
   cp "$PROJECT_ROOT/scripts/windows/$script" "$RUNTIME_ROOT/$script"
 done
@@ -273,11 +295,12 @@ cat > "$PACKAGE_ROOT/README-FIRST.txt" <<'EOF'
 4. 此后双击桌面的“拓航 CRM”快捷方式即可运行；授权失效时会先提示重新激活。
 5. 授权默认包含 1 条产品线；需要多产品线时，请联系授权管理员增加额度。
 6. 在 CRM 的 Runner 页面生成配对码，双击 PAIR-CODEX-RUNNER.cmd；程序会自动发现已登录的 Windows Codex Desktop CLI。
-7. Node.js 与 MariaDB 均在包内，不安装系统服务，也不会修改电脑现有 Node/MySQL。
-8. 业务数据、上传、日志和备份位于：%LOCALAPPDATA%\TuohangCRM
-9. 首次账号位于：%LOCALAPPDATA%\TuohangCRM\config\首次登录账号.txt
-10. 故障时运行 DIAGNOSE-TUOHANG.cmd 或 RUNNER-DOCTOR.cmd；更新使用 UPDATE-TUOHANG.cmd。
-11. 安装包不包含发行方的客户数据、密钥、浏览器会话、Gmail/WhatsApp 登录或其他产品。
+7. 自动首条 WhatsApp 需先配对 Runner，再在产品配置中检查完整正文、每轮上限和随机间隔后显式启用；客户回复后不自动继回。
+8. Node.js 与 MariaDB 均在包内，不安装系统服务，也不会修改电脑现有 Node/MySQL。
+9. 业务数据、上传、日志和备份位于：%LOCALAPPDATA%\TuohangCRM
+10. 首次账号位于：%LOCALAPPDATA%\TuohangCRM\config\首次登录账号.txt
+11. 故障时运行 DIAGNOSE-TUOHANG.cmd 或 RUNNER-DOCTOR.cmd；更新使用 UPDATE-TUOHANG.cmd。
+12. 安装包不包含发行方的客户数据、密钥、浏览器会话、Gmail/WhatsApp 登录或其他产品。
 
 支持：Windows 10 1809+ / Windows 11，x64。
 法律与第三方许可声明位于 app\LICENSE、app\NOTICE 和 app\THIRD_PARTY_NOTICES.md。
@@ -286,7 +309,7 @@ EOF
 log "8/10 生成逐文件完整性清单并做黑名单审计"
 (
   cd "$APP_ROOT"
-  find . -type f ! -name 'PACKAGE-MANIFEST.sha256' -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | sed 's#  \./#  #' > PACKAGE-MANIFEST.sha256
+  find . -type f ! -name 'PACKAGE-MANIFEST.sha256' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sed 's#  \./#  #' > PACKAGE-MANIFEST.sha256
 )
 if find "$APP_ROOT" \( -path '*/.git*' -o -path '*/.svn*' -o -path "$APP_ROOT/backend/src/*" -o -path "$APP_ROOT/frontend/src/*" -o -path "$APP_ROOT/communication/src/*" -o -name '*.env*' -o -name '*.sql' -o -name '*.log' \) -print | grep -q .; then
   find "$APP_ROOT" \( -path '*/.git*' -o -path '*/.svn*' -o -path "$APP_ROOT/backend/src/*" -o -path "$APP_ROOT/frontend/src/*" -o -path "$APP_ROOT/communication/src/*" -o -name '*.env*' -o -name '*.sql' -o -name '*.log' \) -print
@@ -334,6 +357,6 @@ done
 log "10/10 创建 Windows ZIP"
 rm -f "$OUTPUT_FILE" "$OUTPUT_FILE.sha256"
 create_zip "$BUILD_ROOT" "$OUTPUT_FILE" "$(basename "$PACKAGE_ROOT")"
-shasum -a 256 "$OUTPUT_FILE" > "$OUTPUT_FILE.sha256"
+sha256sum "$OUTPUT_FILE" > "$OUTPUT_FILE.sha256"
 log "完成：$OUTPUT_FILE"
 du -h "$OUTPUT_FILE"

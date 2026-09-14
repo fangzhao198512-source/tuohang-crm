@@ -1,0 +1,26 @@
+version: 1
+engine:
+  rotation_mode: round_robin
+  products_per_cycle: 1
+  min_gap_between_products_minutes: 30
+  default_max_new_reach_per_cycle: 5
+  default_primary_channel: whatsapp
+  global_dedup_fields:
+    - domain
+    - company_name
+    - email
+    - phone
+  global_contact_limit_per_entity_per_month: 1
+  external_send_policy:
+    allowed_channels:
+      - whatsapp_web
+    first_contacts_per_entity_all_products_channels: 1
+    automatic_cold_followups: false
+    stop_on_any_inbound: true
+    automatic_replies_or_attachments: false
+    confirmation: 必须由当前客户在拓航界面查看渠道、收件人范围、每轮上限、随机间隔和完整正文后显式启用。
+products: []
+notes:
+  operation: |
+    新客户包不附带发行方的公司、产品、联系人、客户或消息数据。
+    请在拓航中新建草稿，补齐产品和渠道信息，再显式启用。

@@ -27,6 +27,7 @@ function New-GoodJobContext {
         DatabaseRoot = Join-Path $resolvedDataRoot "data\mysql"
         UploadsRoot = Join-Path $resolvedDataRoot "data\uploads"
         CommunicationDataRoot = Join-Path $resolvedDataRoot "data\communication"
+        LeadgenRoot = Join-Path $resolvedDataRoot "leadgen"
         LogsRoot = Join-Path $resolvedDataRoot "logs"
         BackupsRoot = Join-Path $resolvedDataRoot "backups\database"
         ReleasesRoot = Join-Path $resolvedDataRoot "releases"
@@ -65,7 +66,7 @@ function Initialize-GoodJobDirectories {
     param([Parameter(Mandatory = $true)]$Context)
     @(
         $Context.ConfigRoot, $Context.DatabaseRoot, $Context.UploadsRoot,
-        $Context.CommunicationDataRoot, $Context.LogsRoot, $Context.BackupsRoot,
+        $Context.CommunicationDataRoot, $Context.LeadgenRoot, $Context.LogsRoot, $Context.BackupsRoot,
         $Context.ReleasesRoot, $Context.StateRoot, $Context.UpdatesRoot
     ) | ForEach-Object { [IO.Directory]::CreateDirectory($_) | Out-Null }
 }
@@ -217,6 +218,12 @@ function Initialize-GoodJobConfiguration {
     }
     if (-not (Test-Path -LiteralPath $Context.UpdateConfigFile)) {
         Write-JsonAtomic -Path $Context.UpdateConfigFile -Value ([ordered]@{ mirrorUrl = ""; channel = "stable" })
+    }
+    $catalogFile = Join-Path $Context.LeadgenRoot "leadgen_product_catalog.yaml"
+    if (-not (Test-Path -LiteralPath $catalogFile -PathType Leaf)) {
+        $catalogTemplate = Join-Path $Context.RuntimeRoot "defaults\product-catalog-template.yaml"
+        if (-not (Test-Path -LiteralPath $catalogTemplate -PathType Leaf)) { throw "客户包缺少获客产品配置模板" }
+        Copy-Item -LiteralPath $catalogTemplate -Destination $catalogFile
     }
 }
 
@@ -533,6 +540,7 @@ function Set-GoodJobRuntimeEnvironment {
         AGENT_SKILLS_DIR = (Join-Path $AppDirectory "agent-skills")
         AGENT_KNOWLEDGE_DIR = (Join-Path $AppDirectory "agent-knowledge")
         GOODJOB_DATA_DIR = $Context.DataRoot; GOODJOB_APP_DIR = $AppDirectory
+        GOODJOB_LEADGEN_ROOT = $Context.LeadgenRoot
         GOODJOB_PACKAGE_ROOT = $Context.PackageRoot; GOODJOB_UPLOADS_DIR = $Context.UploadsRoot
         GOODJOB_UPDATER_SCRIPT = (Join-Path $Context.PackageRoot "runtime\Update-GoodJob.ps1")
         GOODJOB_UPDATE_CONFIG_FILE = $Context.UpdateConfigFile

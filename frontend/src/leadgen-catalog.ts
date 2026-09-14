@@ -4,6 +4,8 @@ type Product = {
   product_id: string; company_name: string; display_name: string; brand: string; website: string;
   description?: string; keywords?: string[]; target_roles?: string[]; crm_product_ids?: string[];
   max_new_reach_per_cycle?: number; status: string; handoff_to?: string; primary_contact_note?: string;
+  whatsapp_auto_first_message?: boolean; whatsapp_first_message?: string;
+  whatsapp_delay_min_minutes?: number; whatsapp_delay_max_minutes?: number;
   outreach_hold?: boolean; outreach_hold_reason?: string; identity_claim_policy?: string;
   files: Array<{ key: string; name: string; path: string; available: boolean; directory: boolean; url: string | null }>;
   missing: string[];
@@ -20,6 +22,17 @@ type Api = <T>(url: string, options?: RequestInit) => Promise<T>;
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const labels: Record<string, string> = { active: "已加入轮转", paused: "已暂停", draft: "草稿 · 未启用" };
 const when = (s: unknown) => s && !Number.isNaN(Date.parse(String(s))) ? new Date(String(s)).toLocaleString("zh-CN", { hour12: false }) : "暂无记录";
+const defaultWhatsAppMessage = (p?: Partial<Product>) => {
+  const sender = p?.handoff_to?.trim() || "our export team";
+  const company = p?.company_name?.trim();
+  const product = p?.display_name?.trim();
+  return [
+    "Hello,",
+    company ? `This is ${sender} from ${company}.` : `This is ${sender} from China.`,
+    product ? `We are a manufacturer in China specializing in ${product}.` : "We are a manufacturer in China.",
+    "Could you please introduce me to the person responsible for purchasing? Thank you."
+  ].join(" ");
+};
 export function createLeadgenCatalog(api: Api, openProducts: () => void) {
   const host = document.getElementById("leadgenCatalog")!;
   let data: View | undefined; let library: Library[] = []; let selected = ""; let company = ""; let editing = false; let dirty = false; let busy = false;
@@ -56,7 +69,7 @@ FIRST VIEWPORT: Selectors and operational status above the existing search brief
 FORM: Inline extension of the established Operate surface; no new visual identity. -->
       <div class="lg-heading"><div><h2>公司与产品获客配置</h2><p>选择要开发的产品，绑定资料，再加入每小时轮转。</p>${quotaLabel ? `<span class="lg-quota ${quotaFull ? "is-full" : ""}">${esc(quotaLabel)}</span>` : ""}</div><div class="lg-actions"><button class="btn" data-lg-refresh>刷新状态</button><button class="btn" data-lg-new>新增公司 / 产品</button></div></div>
       <div class="lg-selectors"><label>所属公司<select data-lg-company>${companies.map(c => `<option ${c === company ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label>获客产品<select data-lg-product>${items.map(i => `<option value="${esc(i.product_id)}" ${i.product_id === selected ? "selected" : ""}>${esc(i.display_name)} · ${esc(labels[i.status] || i.status)}</option>`).join("")}</select></label><div class="lg-actions"><button class="btn" data-lg-edit>编辑配置与资料</button><button class="btn ${p?.status === "active" ? "" : "primary"}" data-lg-toggle>${p?.status === "active" ? "暂停该产品" : "启用自动获客"}</button></div></div>
-      <div class="lg-status"><strong>${esc(p?.outreach_hold ? "外发暂停" : labels[p?.status || "draft"])}</strong><span>每轮最多 ${esc(p?.max_new_reach_per_cycle || 5)} 家 · WhatsApp 优先 · 不跨渠道重复发送 · 回复后人工接手</span></div>
+      <div class="lg-status"><strong>${esc(p?.outreach_hold ? "外发暂停" : labels[p?.status || "draft"])}</strong><span>每轮最多 ${esc(p?.max_new_reach_per_cycle || 5)} 家 · ${p?.whatsapp_auto_first_message ? `自动首发间隔 ${esc(p.whatsapp_delay_min_minutes || 5)}–${esc(p.whatsapp_delay_max_minutes || 15)} 分钟` : "WhatsApp Web 人工首发"} · 不跨渠道重复发送 · 回复后人工接手</span></div>
       ${p?.missing.length ? `<p class="lg-warning">启用前待补齐：${esc(p.missing.join("、"))}。可以先保存草稿。</p>` : ""}
       ${p?.outreach_hold ? `<p class="lg-warning">${esc(p.outreach_hold_reason)}</p>` : ""}
       ${quotaFull ? '<p class="lg-warning">额度已用满；已授权产品线仍可恢复，启用新的业务产品线需管理员增加额度。新增草稿不占额度。</p>' : ""}
@@ -72,13 +85,16 @@ FORM: Inline extension of the established Operate surface; no new visual identit
       const item = current(); if (!item) return;
       if (item.status !== "active" && item.missing.length) { showEditor(item); message(`请先补齐：${item.missing.join("、")}`, true); return; }
       const active = item.status !== "active";
-      if (!confirm(active ? `启用“${item.display_name}”？将按已有授权自动首次开发，每轮最多${item.max_new_reach_per_cycle || 5}家，客户回复后交你手动。` : `暂停“${item.display_name}”？下轮将跳过；已发消息无法撤回，正在执行的一轮可能仍在收尾。`)) return;
+      const autoSummary = item.whatsapp_auto_first_message
+        ? `\n\n渠道：WhatsApp Web\n每轮上限：${item.max_new_reach_per_cycle || 5}家\n每家之间：重新随机等待 ${item.whatsapp_delay_min_minutes || 5}–${item.whatsapp_delay_max_minutes || 15} 分钟\n完整正文：\n${item.whatsapp_first_message || defaultWhatsAppMessage(item)}\n\n仅自动发送首条；任何回复、拒收或通道异常都立即停止，后续由你手动。`
+        : "\n\n未开启自动首发；只会打开 WhatsApp Web 并填入正文。";
+      if (!confirm(active ? `启用“${item.display_name}”？${autoSummary}` : `暂停“${item.display_name}”？下轮将跳过；已发消息无法撤回，正在执行的一轮可能仍在收尾。`)) return;
       data = await api<View>("/api/leadgen-catalog/products", { method: "POST", body: JSON.stringify(payload(item, active ? "active" : "paused")) });
       editing = false; dirty = false; render(); message(active ? "已加入每小时轮转，下轮读取生效；尚未代表已发送。" : "已暂停，下轮跳过此产品；不影响其他产品。" );
     });
   }
   function payload(p: Partial<Product>, status = p.status || "draft") {
-    return { ...(p.product_id ? { product_id: p.product_id } : {}), revision: data!.revision, company_name: p.company_name || "", display_name: p.display_name || "", brand: p.brand || "", website: p.website || "", description: p.description || "", keywords: p.keywords || [], target_roles: p.target_roles || [], crm_product_ids: p.crm_product_ids || [], max_new_reach_per_cycle: p.max_new_reach_per_cycle || 5, status, handoff_to: p.handoff_to || "", primary_contact_note: p.primary_contact_note || "" };
+    return { ...(p.product_id ? { product_id: p.product_id } : {}), revision: data!.revision, company_name: p.company_name || "", display_name: p.display_name || "", brand: p.brand || "", website: p.website || "", description: p.description || "", keywords: p.keywords || [], target_roles: p.target_roles || [], crm_product_ids: p.crm_product_ids || [], max_new_reach_per_cycle: p.max_new_reach_per_cycle || 5, whatsapp_auto_first_message: Boolean(p.whatsapp_auto_first_message), whatsapp_first_message: p.whatsapp_first_message || "", whatsapp_delay_min_minutes: p.whatsapp_delay_min_minutes || 5, whatsapp_delay_max_minutes: p.whatsapp_delay_max_minutes || 15, status, handoff_to: p.handoff_to || "", primary_contact_note: p.primary_contact_note || "" };
   }
   function showEditor(p?: Product) {
     if (dirty && !confirm("切换编辑会放弃未保存修改，继续吗？")) return;
@@ -93,6 +109,10 @@ FORM: Inline extension of the established Operate surface; no new visual identit
       ${input("keywords", "产品关键词（逗号分隔）", p?.keywords?.join(", "))}${input("target_roles", "目标角色（逗号分隔）", p?.target_roles?.join(", ") || "Purchaser, ProjectManager, EngineeringTechnician")}
       ${input("handoff_to", "回复后人工接手人", p?.handoff_to || "房钊")}${input("primary_contact_note", "对外联系信息", p?.primary_contact_note || "+8615966610220")}
       <label>每轮新客户上限<select name="max_new_reach_per_cycle">${[1,2,3,4,5].map(n => `<option ${n === (p?.max_new_reach_per_cycle || 5) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label><span>WhatsApp 自动首发</span><span class="lg-check"><input name="whatsapp_auto_first_message" type="checkbox" ${p?.whatsapp_auto_first_message ? "checked" : ""}> 仅发首条，客户回复后停止</span></label>
+      ${input("whatsapp_delay_min_minutes", "随机间隔下限（分钟）", p?.whatsapp_delay_min_minutes || 5, 'type="number" min="2" max="60" step="1"')}
+      ${input("whatsapp_delay_max_minutes", "随机间隔上限（分钟）", p?.whatsapp_delay_max_minutes || 15, 'type="number" min="3" max="120" step="1"')}
+      <label class="lg-wide">WhatsApp 首条完整正文<textarea name="whatsapp_first_message" rows="5" maxlength="4000">${esc(p?.whatsapp_first_message || defaultWhatsAppMessage(p))}</textarea></label>
       <label>关联现有产品库条目（可多选）<select name="crm_product_ids" multiple size="4">${library.map(i => `<option value="${esc(i.id)}" ${p?.crm_product_ids?.includes(i.id) ? "selected" : ""}>${esc(i.nameZh || i.nameEn)}</option>`).join("")}</select></label></div>
       <div class="lg-actions"><button class="btn" type="button" data-lg-copy>从选中产品带入资料</button><button class="btn" type="button" data-lg-library>打开产品维护</button></div>
       <h3>产品资料</h3><p>PDF、JPG、PNG、MP4，单文件不超过 30 MB。保存后绑定到当前产品；仅作为资料，不自动作为消息附件发送。</p>
@@ -128,7 +148,7 @@ FORM: Inline extension of the established Operate surface; no new visual identit
     form.onsubmit = e => { e.preventDefault(); void run(async () => {
       const fields = new FormData(form); const val = (n: string) => String(fields.get(n) || "").trim();
       const list = (n: string) => val(n).split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
-      const next = { ...p, company_name: val("company_name"), display_name: val("display_name"), brand: val("brand"), website: val("website"), description: val("description"), keywords: list("keywords"), target_roles: list("target_roles"), handoff_to: val("handoff_to"), primary_contact_note: val("primary_contact_note"), crm_product_ids: fields.getAll("crm_product_ids").map(String), max_new_reach_per_cycle: Number(val("max_new_reach_per_cycle")) };
+      const next = { ...p, company_name: val("company_name"), display_name: val("display_name"), brand: val("brand"), website: val("website"), description: val("description"), keywords: list("keywords"), target_roles: list("target_roles"), handoff_to: val("handoff_to"), primary_contact_note: val("primary_contact_note"), crm_product_ids: fields.getAll("crm_product_ids").map(String), max_new_reach_per_cycle: Number(val("max_new_reach_per_cycle")), whatsapp_auto_first_message: fields.get("whatsapp_auto_first_message") === "on", whatsapp_first_message: val("whatsapp_first_message"), whatsapp_delay_min_minutes: Number(val("whatsapp_delay_min_minutes")), whatsapp_delay_max_minutes: Number(val("whatsapp_delay_max_minutes")) };
       const result = await api<View & { saved_product_id: string }>("/api/leadgen-catalog/products", { method: "POST", body: JSON.stringify(payload(next)) });
       data = result; selected = result.saved_product_id; company = result.products.find(i => i.product_id === selected)!.company_name; dirty = false; editing = false; render(); showEditor(current()); message("已保存并回读任务目录。可继续上传资料；草稿需点击“启用自动获客”才加入轮转。");
     }); };

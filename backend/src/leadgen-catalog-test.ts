@@ -15,12 +15,15 @@ await writeFile(file, yaml.dump({ version: 1, engine: { stop_on_reply: true, ext
 let view = await catalogView(root);
 assert.equal(view.products[0].missing.length, 0);
 assert.equal(view.runtime.product_cycles.other.new_reached, 2);
-const blank = { revision: view.revision, company_name: "", display_name: "", brand: "", website: "", description: "", keywords: [], target_roles: [], crm_product_ids: [], max_new_reach_per_cycle: 3, status: "draft", handoff_to: "", primary_contact_note: "" };
+const blank = { revision: view.revision, company_name: "", display_name: "", brand: "", website: "", description: "", keywords: [], target_roles: [], crm_product_ids: [], max_new_reach_per_cycle: 3, whatsapp_auto_first_message: false, whatsapp_first_message: "", whatsapp_delay_min_minutes: 5, whatsapp_delay_max_minutes: 15, status: "draft", handoff_to: "", primary_contact_note: "" };
 await assert.rejects(saveProduct({ ...blank, status: "active" }, "test", root), /暂不能启用/);
 assert.equal((await catalogView(root)).revision, view.revision);
 const draft = await saveProduct(blank, "test", root);
 assert.equal(draft.products.length, 2);
 assert.equal(draft.products[1].status, "draft");
+assert.equal(draft.products[1].whatsapp_delay_min_minutes, 5);
+assert.equal(draft.products[1].whatsapp_delay_max_minutes, 15);
+await assert.rejects(saveProduct({ ...blank, revision: draft.revision, whatsapp_delay_min_minutes: 20, whatsapp_delay_max_minutes: 10 }, "test", root), /上限不能小于下限/);
 await assert.rejects(saveProduct(blank, "test", root), /刷新/);
 const valid = { ...blank, product_id: draft.saved_product_id, revision: draft.revision, company_name: "Second", display_name: "Motor", brand: "M", target_roles: ["Purchaser"], handoff_to: "Owner", status: "active" };
 await assert.rejects(saveProduct(valid, "test", root), /官网或可用产品资料/);

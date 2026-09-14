@@ -12,6 +12,8 @@
 #leadgenCatalog input, #leadgenCatalog select, #leadgenCatalog textarea { width: 100%; min-width: 0; max-width: 100%; padding: 10px 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); font: inherit; }
 #leadgenCatalog :is(input, select, textarea, button, a):focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 #leadgenCatalog input::placeholder { color: var(--text); opacity: .8; }
+#leadgenCatalog .lg-check { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+#leadgenCatalog .lg-check input { width: 18px; height: 18px; padding: 0; flex: 0 0 18px; }
 #leadgenCatalog .lg-status { display: flex; flex-wrap: wrap; gap: 12px; padding: 16px 0; }
 #leadgenCatalog .lg-results { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; border-top: 1px solid var(--line); padding-top: 16px; font-size: 13px; }
 #leadgenCatalog .lg-warning { color: var(--amber); }

@@ -32,6 +32,10 @@
 - 序列必须有次数上限、间隔、渠道、停止规则和明确接收对象。
 - 回复、退订、退信、渠道失效、对象删除、公池释放或人工取消应立即停止。
 - 暂停、恢复和取消必须回读序列状态；定时任务不得重复发送同一步。
+- 产品开启 `whatsapp_auto_first_message` 时，只能向全局去重后的新企业发送第一条 WhatsApp，不自动追发；正文必须来自该产品已确认的 `whatsapp_first_message`。
+- 自动首发不得使用固定间隔。每个收件人开始前，都在 `whatsapp_delay_min_minutes`–`whatsapp_delay_max_minutes` 之间独立重新随机取值，以 `next_send_not_before` 持久化；不用长时间 sleep 占住 Runner。
+- 到达 `next_send_not_before` 后仍要重读产品 active/暂停、企业去重、禁联、入站回复和通道在线状态；任一条件不再成立就取消本次外发。
+- 随机延迟只是节奏控制，不构成 WhatsApp 官方允许或防封号保证。渠道报错、要求验证或无法取得真实发送证据时立即停止。
 
 ## 完成标准
 

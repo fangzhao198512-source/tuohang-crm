@@ -18,6 +18,10 @@ export const productInput = z.object({
   description: text, keywords: z.array(text).max(40), target_roles: z.array(text).max(20),
   crm_product_ids: z.array(z.string().max(100)).max(50),
   max_new_reach_per_cycle: z.number().int().min(1).max(5),
+  whatsapp_auto_first_message: z.boolean(),
+  whatsapp_first_message: z.string().trim().max(4000),
+  whatsapp_delay_min_minutes: z.number().int().min(2).max(60),
+  whatsapp_delay_max_minutes: z.number().int().min(3).max(120),
   status: z.enum(["draft", "active", "paused"]),
   handoff_to: text, primary_contact_note: text
 }).strict();
@@ -68,6 +72,12 @@ export async function eligibility(p: Item) {
   const files = await materialViews(p);
   if (!validWebsite && !files.some(f => f.available && !f.directory)) missing.push("官网或可用产品资料");
   if (!p.handoff_to) missing.push("人工接手人");
+  if (p.whatsapp_auto_first_message && !String(p.whatsapp_first_message || "").trim()) {
+    missing.push("WhatsApp 首条开发信");
+  }
+  const delayMin = Number(p.whatsapp_delay_min_minutes ?? 5);
+  const delayMax = Number(p.whatsapp_delay_max_minutes ?? 15);
+  if (delayMax < delayMin) missing.push("WhatsApp 随机间隔范围");
   return missing;
 }
 export async function catalogView(root = catalogRoot()) {
@@ -137,6 +147,9 @@ function productLineFingerprint(product: Item) {
 
 export async function saveProduct(input: unknown, actor: string, root = catalogRoot(), linkedFacts?: Item[], authorizeLine?: ProductLineAuthorizer) {
   const body = productInput.parse(input);
+  if (body.whatsapp_delay_max_minutes < body.whatsapp_delay_min_minutes) {
+    throw new CatalogError("WhatsApp 随机间隔上限不能小于下限");
+  }
   if (body.website) {
     let url: URL; try { url = new URL(body.website); } catch { throw new CatalogError("官网必须是完整的 http/https 地址"); }
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) throw new CatalogError("官网仅支持不含账号密码的 http/https 地址");
