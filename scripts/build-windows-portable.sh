@@ -269,14 +269,15 @@ cat > "$PACKAGE_ROOT/README-FIRST.txt" <<'EOF'
 
 1. 完整解压 ZIP，不要直接在压缩包内双击。
 2. 双击 INSTALL-TUOHANG.cmd 安装；也可不安装，直接在解压目录运行。
-3. 首次运行 ACTIVATE-TUOHANG.cmd 输入激活码，再双击 START-TUOHANG.cmd。
-4. 授权默认包含 1 条产品线；需要多产品线时，请联系授权管理员增加额度。
-5. 在 CRM 的 Runner 页面生成配对码，双击 PAIR-CODEX-RUNNER.cmd；程序会自动发现已登录的 Windows Codex Desktop CLI。
-6. Node.js 与 MariaDB 均在包内，不安装系统服务，也不会修改电脑现有 Node/MySQL。
-7. 业务数据、上传、日志和备份位于：%LOCALAPPDATA%\TuohangCRM
-8. 首次账号位于：%LOCALAPPDATA%\TuohangCRM\config\首次登录账号.txt
-9. 故障时运行 DIAGNOSE-TUOHANG.cmd 或 RUNNER-DOCTOR.cmd；更新使用 UPDATE-TUOHANG.cmd。
-10. 安装包不包含发行方的客户数据、密钥、浏览器会话、Gmail/WhatsApp 登录或其他产品。
+3. 安装完成后会自动进入激活并启动流程；输入激活码且校验成功后，拓航 CRM 会直接启动并打开浏览器。
+4. 此后双击桌面的“拓航 CRM”快捷方式即可运行；授权失效时会先提示重新激活。
+5. 授权默认包含 1 条产品线；需要多产品线时，请联系授权管理员增加额度。
+6. 在 CRM 的 Runner 页面生成配对码，双击 PAIR-CODEX-RUNNER.cmd；程序会自动发现已登录的 Windows Codex Desktop CLI。
+7. Node.js 与 MariaDB 均在包内，不安装系统服务，也不会修改电脑现有 Node/MySQL。
+8. 业务数据、上传、日志和备份位于：%LOCALAPPDATA%\TuohangCRM
+9. 首次账号位于：%LOCALAPPDATA%\TuohangCRM\config\首次登录账号.txt
+10. 故障时运行 DIAGNOSE-TUOHANG.cmd 或 RUNNER-DOCTOR.cmd；更新使用 UPDATE-TUOHANG.cmd。
+11. 安装包不包含发行方的客户数据、密钥、浏览器会话、Gmail/WhatsApp 登录或其他产品。
 
 支持：Windows 10 1809+ / Windows 11，x64。
 法律与第三方许可声明位于 app\LICENSE、app\NOTICE 和 app\THIRD_PARTY_NOTICES.md。

@@ -109,6 +109,9 @@ try {
   for (const marker of ["Assert-TuohangLicensedApp", "TUOHANG_LICENSE_CONFIG", "Resolve-TuohangCodexBinary", "customer-distribution.json"]) {
     if (!scripts.includes(marker)) throw new Error(`Windows 运行时缺少商业版/Runner 保护：${marker}`);
   }
+  if (!scripts.includes('Join-Path $target "START-TUOHANG.cmd"')) {
+    throw new Error("安装器未配置激活成功后直接启动拓航 CRM");
+  }
   const edition = JSON.parse(readFileSync(path.join(app, "EDITION.json"), "utf8"));
   const policy = JSON.parse(readFileSync(path.join(root, "runtime/customer-distribution.json"), "utf8"));
   for (const value of [edition, policy]) {
@@ -120,7 +123,7 @@ try {
     throw new Error("应用与运行时的授权签发方不一致");
   }
   const readme = readFileSync(path.join(root, "README-FIRST.txt"), "utf8");
-  if (!readme.includes("拓航 CRM") || !readme.includes("默认包含 1 条产品线") || /GoodJob CRM|学习娱乐管理/u.test(readme)) throw new Error("客户说明未完成拓航品牌隔离");
+  if (!readme.includes("拓航 CRM") || !readme.includes("默认包含 1 条产品线") || !readme.includes("激活并启动流程") || /GoodJob CRM|学习娱乐管理/u.test(readme)) throw new Error("客户说明未完成拓航品牌隔离或一步式激活启动说明");
   const leaked = filesUnder(root).filter((file) => {
     const relative = path.relative(root, file).split(path.sep).join("/");
     const runtimeData = /^(?:data|app\/data|app\/backend\/data|app\/communication\/data|runtime\/data)(?:\/|$)/iu.test(relative);

@@ -19,5 +19,6 @@ try {
         $icon = Join-Path $target "assets\tuohang-ship.ico"; if (Test-Path $icon) { $shortcut.IconLocation = "$icon,0" }; $shortcut.Save()
     }
     Write-Host "拓航 CRM 已安装到：$target" -ForegroundColor Green
-    Start-Process -FilePath (Join-Path $target "ACTIVATE-TUOHANG.cmd") -WorkingDirectory $target | Out-Null
+    Write-Host "即将进入激活并启动流程；激活成功后会自动打开拓航 CRM。" -ForegroundColor Cyan
+    Start-Process -FilePath (Join-Path $target "START-TUOHANG.cmd") -WorkingDirectory $target | Out-Null
 } finally { if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue } }
