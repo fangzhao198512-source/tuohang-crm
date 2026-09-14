@@ -7,9 +7,9 @@ export interface IntegrationWorkerConfig {
   redisUrl: string;
   credentialKeyConfigured: boolean;
   credentialKey: string;
-  queueName: "goodjob:integration:tool-calls";
-  controlQueueName: "goodjob:integration:control";
-  eventQueueName: "goodjob:integration:events";
+  queueName: "goodjob-integration-tool-calls";
+  controlQueueName: "goodjob-integration-control";
+  eventQueueName: "goodjob-integration-events";
   globalConcurrency: number;
   connectionConcurrency: number;
   httpTimeoutMs: number;
@@ -76,7 +76,7 @@ export function loadIntegrationWorkerConfig(
     if (webhookBaseUrl) {
       const webhookUrl = new URL(webhookBaseUrl);
       const loopback = ["127.0.0.1", "localhost", "::1"].includes(webhookUrl.hostname);
-      if (webhookUrl.protocol !== "https:" && !(env.NODE_ENV !== "production" && webhookUrl.protocol === "http:" && loopback)) {
+      if (webhookUrl.protocol !== "https:" && !(webhookUrl.protocol === "http:" && loopback)) {
         throw new Error("INTEGRATION_WEBHOOK_BASE_URL 必须使用 HTTPS");
       }
     }
@@ -93,9 +93,9 @@ export function loadIntegrationWorkerConfig(
     redisUrl,
     credentialKeyConfigured: credentialKey.length >= 32,
     credentialKey,
-    queueName: "goodjob:integration:tool-calls",
-    controlQueueName: "goodjob:integration:control",
-    eventQueueName: "goodjob:integration:events",
+    queueName: "goodjob-integration-tool-calls",
+    controlQueueName: "goodjob-integration-control",
+    eventQueueName: "goodjob-integration-events",
     globalConcurrency: boundedNumber(env.INTEGRATION_GLOBAL_CONCURRENCY, 10, 1, 100, "INTEGRATION_GLOBAL_CONCURRENCY"),
     connectionConcurrency: boundedNumber(env.INTEGRATION_CONNECTION_CONCURRENCY, 2, 1, 20, "INTEGRATION_CONNECTION_CONCURRENCY"),
     httpTimeoutMs: boundedNumber(env.INTEGRATION_HTTP_TIMEOUT_MS, 15_000, 1_000, 120_000, "INTEGRATION_HTTP_TIMEOUT_MS"),

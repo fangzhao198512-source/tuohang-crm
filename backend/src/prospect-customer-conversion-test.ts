@@ -198,7 +198,10 @@ function createFixture(suffix: string): Fixture {
       contract: PROSPECT_LEAD_CONVERSION_CONTRACT,
       prospectId,
       organizationId,
-      createdLead: true
+      createdLead: true,
+      campaignId: `campaign-${suffix}`,
+      campaignVersion: 1,
+      productLines: ["electric motors", "variable frequency drives"]
     }),
     ownerId,
     teamId
@@ -263,6 +266,14 @@ function testCreateAndIdempotency() {
   assert.equal(result.customer.nextReminder, fixture.lead.nextFollowAt);
   assert.equal(result.customer.ownerId, fixture.ownerId);
   assert.equal(result.customer.teamId, fixture.teamId);
+  assert.deepEqual(result.customer.productLines, [
+    "electric motors",
+    "variable frequency drives"
+  ]);
+  assert.equal(result.customer.primaryProductLine, "electric motors");
+  assert.deepEqual(result.customer.acquisitionCampaignIds, [
+    `campaign-create`
+  ]);
   assert.equal(result.customer.billingName, "");
   assert.equal(result.customer.billingAddress, "");
   assert.equal(result.customer.documentContact, "");
@@ -321,7 +332,12 @@ function testLinkExistingWithoutOverwriting() {
   assert.equal(result.customer.id, existing.id);
   assert.deepEqual(
     fixture.store.customers.find((item) => item.id === existing.id),
-    masterBefore
+    {
+      ...masterBefore,
+      productLines: ["electric motors", "variable frequency drives"],
+      primaryProductLine: "electric motors",
+      acquisitionCampaignIds: ["campaign-link"]
+    }
   );
   assert.equal(fixture.store.customers.length, 1);
   assert.equal(result.lead.convertedCustomerId, existing.id);

@@ -15,6 +15,7 @@ async function request(path: string, options: RequestInit = {}) {
 const store = getStore();
 const config = store.aiModelConfigs.find((item) => item.ownerId === "u_sales_shirley");
 const originalConfig = config ? structuredClone(config) : null;
+const originalProducts = structuredClone(store.products);
 
 try {
   const login = await request("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "shirley@goodjob.com", password: "goodjob123" }) });
@@ -22,6 +23,13 @@ try {
   const authorization = `Bearer ${String(login.json.token || "")}`;
   assert.ok(config);
   Object.assign(config, { baseUrl: "http://127.0.0.1:1/v1", apiKey: "configured-but-unreachable-test-key", enabled: true, useEmailDraft: true });
+  store.products.push({
+    id: "prod_email_fact_test", nameZh: "测试风机", nameEn: "Industrial Ventilation Fan", model: "VF-100",
+    category: "Fans", unit: "pcs", price: 0, currency: "USD", hsCode: "", descriptionZh: "", descriptionEn: "",
+    tags: [], manufacturerName: "Verified Factory Ltd", manufacturerWebsite: "https://factory.example",
+    manufacturerLocation: "Zhejiang, China", manufacturerSummary: "OEM fan manufacturer", emailHighlights: ["custom voltage"],
+    imageUrl: "", ownerId: "u_sales_shirley", teamId: config.teamId, updatedAt: new Date().toISOString()
+  });
 
   const scenarios = ["first_touch", "daily_contact", "holiday_greeting", "new_product", "custom_goal"] as const;
   const subjects = new Set<string>();
@@ -35,10 +43,15 @@ try {
     subjects.add(String(draft.json.draft.subject || ""));
   }
   assert.equal(subjects.size, scenarios.length, "each writing scenario must provide a distinct base subject");
+  const productDraft = await request("/api/development-email/draft", { method: "POST", headers: { authorization }, body: JSON.stringify({ entityType: "lead", entityId: "l1", productIds: ["prod_email_fact_test"], requireAi: false }) });
+  assert.equal(productDraft.response.ok, true);
+  assert.deepEqual(productDraft.json.draft.productIds, ["prod_email_fact_test"]);
+  assert.match(productDraft.json.draft.body, /Industrial Ventilation Fan \(VF-100\) by Verified Factory Ltd — custom voltage/u);
   const explicitAi = await request("/api/development-email/draft", { method: "POST", headers: { authorization }, body: JSON.stringify({ entityType: "lead", entityId: "l1", scenario: "custom_goal", goal: "Invite the customer to a short video meeting", requireAi: true }) });
   assert.equal(explicitAi.response.status, 400, "only an explicit AI request may reach the configured model");
   console.log(JSON.stringify({ ok: true, scenarios: scenarios.length }));
 } finally {
   if (config && originalConfig) Object.assign(config, originalConfig);
+  store.products.splice(0, store.products.length, ...originalProducts);
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }

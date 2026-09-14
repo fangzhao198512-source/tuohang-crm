@@ -194,24 +194,54 @@ export function projectProspectLiveEvents(
     item.teamId === run.teamId && item.runId === run.id
       && item.eventType !== "lease_heartbeat"
   )) {
+    const shard = event.shardId
+      ? store.prospectRunShards.find((item) =>
+          item.teamId === run.teamId
+          && item.runId === run.id
+          && item.id === event.shardId
+        )
+      : undefined;
+    const completedStatus = event.eventType === "run_completed"
+      ? run.status
+      : event.eventType === "shard_completed"
+        ? shard?.status || event.eventType
+        : event.eventType;
+    const failed = completedStatus === "failed";
+    const failureAttempt = failed && event.shardId
+      ? store.prospectExecutionAttempts
+          .filter((item) =>
+            item.teamId === run.teamId
+            && item.runId === run.id
+            && item.shardId === event.shardId
+            && item.status === "failed"
+          )
+          .sort((left, right) => time(right.finishedAt || right.createdAt)
+            - time(left.finishedAt || left.createdAt))[0]
+      : undefined;
     events.push({
       id: `execution:${event.id}`,
       runId: run.id,
       occurredAt: event.createdAt,
       type: `execution.${event.eventType}`,
-      stage: executionStage(event.eventType),
+      stage: failed ? "failed" : executionStage(event.eventType),
       entityType: event.eventType === "run_completed" ? "run" : "shard",
       entityId: event.eventType === "run_completed" ? run.id : event.shardId,
-      status: event.eventType,
+      status: completedStatus,
       progress,
       metrics: {
         kernelEpoch: event.kernelEpoch,
         runEpoch: event.runEpoch,
         fenceToken: event.fenceToken
       },
-      failureCode: "",
+      failureCode: failed
+        ? failureAttempt?.errorCode || (event.eventType === "run_completed" ? "RUN_FAILED" : "SHARD_FAILED")
+        : "",
       retryable: event.eventType === "retry_scheduled",
-      message: executionMessage(event.eventType)
+      message: failed
+        ? failureAttempt?.errorMessage || (event.eventType === "run_completed"
+            ? "搜客任务执行失败"
+            : "数据源执行失败")
+        : executionMessage(event.eventType)
     });
   }
 

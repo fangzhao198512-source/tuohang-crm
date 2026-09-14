@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { callAiModel } from "./ai-model-runtime.js";
+import { aiModelCanRun, callAiModel, isLocalCodexConfig } from "./ai-model-runtime.js";
 import type { AgentActor, AgentPlanContext, AgentRun } from "./ai-agent.js";
 import { GJAB_VERSION, runGjabPlanBenchmark } from "./agent-benchmark.js";
 import { runAgentIntentCorpusBenchmark } from "./agent-intent-corpus.js";
@@ -27,11 +27,13 @@ function routeValue(purpose: AgentModelCallPurpose) {
 
 export function agentModelCandidates(store: CrmStore, actor: AgentActor, purpose: AgentModelCallPurpose, preferred?: AiModelConfig) {
   const enabled = store.aiModelConfigs
-    .filter((item) => item.ownerId === actor.id && item.teamId === actor.teamId && item.enabled && item.apiKey)
+    .filter((item) => item.ownerId === actor.id && item.teamId === actor.teamId && aiModelCanRun(item))
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   const route = (routeValue(purpose) || "").trim();
   const routed = route ? enabled.find((item) => item.id === route || item.model === route) : undefined;
-  const ordered = [routed, preferred, ...enabled].filter((item): item is AiModelConfig => Boolean(item));
+  const ordered = [routed, preferred, ...enabled]
+    .filter((item): item is AiModelConfig => Boolean(item))
+    .filter(aiModelCanRun);
   return ordered.filter((item, index) => ordered.findIndex((entry) => entry.id === item.id) === index).slice(0, 3);
 }
 
@@ -54,12 +56,15 @@ export async function callGovernedAgentModel(input: {
   maxInputChars: number;
   fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
 }) {
-  const dailyBudget = positiveNumber(process.env.AGENT_DAILY_BUDGET_USD, 10);
-  const missionBudget = positiveNumber(process.env.AGENT_MISSION_BUDGET_USD, 2);
-  const usage = budgetUsage(input.store, input.actor, input.runId);
-  if (usage.daily >= dailyBudget) throw new Error("Agent 今日模型预算已用尽");
-  if (usage.mission >= missionBudget) throw new Error("当前 Mission 模型预算已用尽");
   const candidates = agentModelCandidates(input.store, input.actor, input.purpose, input.preferred);
+  const hasBillableCandidate = candidates.some((item) => !isLocalCodexConfig(item));
+  if (hasBillableCandidate) {
+    const dailyBudget = positiveNumber(process.env.AGENT_DAILY_BUDGET_USD, 10);
+    const missionBudget = positiveNumber(process.env.AGENT_MISSION_BUDGET_USD, 2);
+    const usage = budgetUsage(input.store, input.actor, input.runId);
+    if (usage.daily >= dailyBudget) throw new Error("Agent 今日模型预算已用尽");
+    if (usage.mission >= missionBudget) throw new Error("当前 Mission 模型预算已用尽");
+  }
   let lastError: Error | null = null;
   for (const [routeIndex, config] of candidates.entries()) {
     const startedAt = Date.now();
@@ -67,7 +72,7 @@ export async function callGovernedAgentModel(input: {
     try {
       const content = await callAiModel(config, input.prompt, input.maxInputChars, input.fetcher);
       const outputTokens = estimatedTokens(content);
-      input.store.agentModelCalls.unshift({ id: `agmc_${randomUUID()}`, runId: input.runId, ownerId: input.actor.id, teamId: input.actor.teamId, purpose: input.purpose, configId: config.id, provider: config.provider, model: config.model, routeIndex, success: true, inputTokens, outputTokens, estimatedCostUsd: estimatedCost(inputTokens, outputTokens), latencyMs: Date.now() - startedAt, error: "", createdAt: new Date().toISOString() });
+      input.store.agentModelCalls.unshift({ id: `agmc_${randomUUID()}`, runId: input.runId, ownerId: input.actor.id, teamId: input.actor.teamId, purpose: input.purpose, configId: config.id, provider: config.provider, model: config.model, routeIndex, success: true, inputTokens, outputTokens, estimatedCostUsd: isLocalCodexConfig(config) ? 0 : estimatedCost(inputTokens, outputTokens), latencyMs: Date.now() - startedAt, error: "", createdAt: new Date().toISOString() });
       await input.store.persist();
       return content;
     } catch (error) {

@@ -326,6 +326,20 @@ function sourcePayload(event: LeadSourceEvent) {
   }
 }
 
+function productLineage(source: LeadSourceEvent) {
+  const payload = sourcePayload(source);
+  const productLines = Array.isArray(payload.productLines)
+    ? [...new Set(payload.productLines
+      .map((item) => String(item || "").trim())
+      .filter(Boolean))]
+    : [];
+  const campaignId = String(payload.campaignId || source.campaign || "").trim();
+  return {
+    productLines,
+    campaignIds: campaignId ? [campaignId] : []
+  };
+}
+
 function findLeadSource(
   store: CrmStore,
   input: NormalizedConversion,
@@ -380,8 +394,10 @@ function findExistingCustomer(
 function newCustomer(
   input: NormalizedConversion,
   lead: Lead,
+  leadSource: LeadSourceEvent,
   customerId: string
 ): Customer {
+  const lineage = productLineage(leadSource);
   return {
     id: customerId,
     company: input.company || lead.company,
@@ -393,6 +409,9 @@ function newCustomer(
     amount: 0,
     health: 72,
     source: lead.source || lead.sourceChannel || "智能获客",
+    productLines: lineage.productLines,
+    primaryProductLine: lineage.productLines[0] || "",
+    acquisitionCampaignIds: lineage.campaignIds,
     nextReminder: input.nextReminder || lead.nextFollowAt,
     wecomBound: false,
     billingName: "",
@@ -580,7 +599,7 @@ function convertOnLocalStore(
         500
       );
     }
-    customer = newCustomer(input, lead, ids.customerId);
+    customer = newCustomer(input, lead, leadSource, ids.customerId);
     local.customers.unshift(customer);
   } else {
     customer = findExistingCustomer(local, input);
@@ -595,6 +614,16 @@ function convertOnLocalStore(
         "该客户已绑定其他企业身份"
       );
     }
+    const lineage = productLineage(leadSource);
+    customer.productLines = [...new Set([
+      ...(customer.productLines || []),
+      ...lineage.productLines
+    ])];
+    customer.primaryProductLine ||= customer.productLines[0] || "";
+    customer.acquisitionCampaignIds = [...new Set([
+      ...(customer.acquisitionCampaignIds || []),
+      ...lineage.campaignIds
+    ])];
   }
 
   const sourceEvent: CustomerAcquisitionSourceEvent = {

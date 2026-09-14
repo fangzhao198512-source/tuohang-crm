@@ -5,6 +5,25 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { browserServiceConfiguration, isBrowserCdpReady, isBrowserMcpReady, isBrowserServiceReachable, startBrowserService } from "./browser-service.js";
 import { codexCodeModeHost, executeCodexTask, resolveCodexBinary } from "./codex-adapter.js";
+import { GoodJobRunnerClient } from "./client.js";
+
+const originalFetch = globalThis.fetch;
+let completionBody: Record<string, unknown> = {};
+try {
+  globalThis.fetch = (async (_url, init) => {
+    completionBody = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ ok: true, status: "failed" }));
+  }) as typeof fetch;
+  await new GoodJobRunnerClient({ serverUrl: "http://127.0.0.1:4192" }).complete("test", "test", {
+    status: "failed", resultText: "r".repeat(220_001), errorMessage: "e".repeat(10_000),
+    outputTruncated: false, codexThreadId: ""
+  });
+  assert.equal(String(completionBody.errorMessage).length, 4000);
+  assert.equal(String(completionBody.resultText).length, 200_000);
+  assert.equal(completionBody.outputTruncated, true);
+} finally {
+  globalThis.fetch = originalFetch;
+}
 
 const root = await mkdtemp(path.join(tmpdir(), "goodjob-runner-test-"));
 const fakeCodex = path.join(root, "fake-codex.mjs");
@@ -64,7 +83,10 @@ assert.ok(events.some((item) => item.message.includes("输入 10 / 输出 5 toke
 assert.ok(events.some((item) => item.message === "Runner closed loop works" && item.eventType === "output"));
 const invocation = JSON.parse(await readFile(invocationFile, "utf8")) as { argv: string[]; prompt: string };
 assert.ok(invocation.argv.includes('mcp_servers.goodjob_browser.url="http://127.0.0.1:8931/mcp"'));
+assert.ok(invocation.argv.includes("standalone_web_search"));
+assert.ok(invocation.argv.includes("suppress_unstable_features_warning=true"));
 assert.ok(invocation.argv.includes("--approve-for-me"));
+assert.ok(invocation.prompt.includes("优先使用 Codex 原生 web_search"));
 assert.ok(invocation.prompt.includes("必须使用 goodjob_browser"));
 assert.ok(invocation.prompt.endsWith("用户任务：\ntest"));
 assert.equal(resolveCodexBinary(fakeCodex), fakeCodex);

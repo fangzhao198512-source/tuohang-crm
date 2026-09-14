@@ -693,6 +693,71 @@ try {
     )
   );
 
+  const localCodexCampaign = await createProspectCampaign({
+    store,
+    user: publicUser(salesA),
+    body: {
+      name: "本地 Codex 搜客项目",
+      snapshot: {
+        ...fullSnapshot,
+        sourceProviderIds: ["ai_search"]
+      }
+    },
+    requestId: "strategy-local-codex-campaign"
+  });
+  store.aiModelConfigs.push({
+    id: "ai_strategy_local_codex",
+    provider: "local-codex",
+    protocol: "openai-compatible",
+    name: "本地 Codex",
+    baseUrl: "https://local-codex.invalid/v1",
+    model: "codex-cli",
+    apiKey: "",
+    enabled: true,
+    temperature: 0.1,
+    useLeadFinder: true,
+    useWebsiteParse: true,
+    useScoring: true,
+    useEmailDraft: true,
+    useExam: true,
+    lastTestStatus: "passed",
+    webSearchStatus: "passed",
+    localRunnerFallback: true,
+    ownerId: salesA.id,
+    teamId: salesA.teamId,
+    updatedAt: new Date().toISOString()
+  });
+  const localCodexStrategy = store.prospectStrategies.find(
+    (item) => item.campaignId === localCodexCampaign.campaign.id
+  )!;
+  const localCodexUpdate = await request({
+    path: `/api/prospect-strategies/${localCodexStrategy.id}`,
+    method: "PATCH",
+    user: salesA,
+    ifMatch: `"${localCodexStrategy.id}:${localCodexStrategy.revision}"`,
+    body: { providerPlan: [{ providerId: "ai_search" }] }
+  });
+  const localCodexApproval = await request({
+    path: `/api/prospect-strategies/${localCodexStrategy.id}/approve`,
+    method: "POST",
+    user: salesA,
+    ifMatch: localCodexUpdate.response.headers.get("etag")!,
+    body: {}
+  });
+  assert.equal(localCodexApproval.response.status, 200);
+  const localCodexActivation = await request({
+    path: `/api/prospect-campaigns/${localCodexCampaign.campaign.id}/activate`,
+    method: "POST",
+    user: salesA,
+    ifMatch: prospectCampaignEtag(
+      store.prospectCampaigns.find(
+        (item) => item.id === localCodexCampaign.campaign.id
+      )!
+    ),
+    body: {}
+  });
+  assert.equal(localCodexActivation.response.status, 200);
+
   const legacyConnectionId = "pc_strategy_legacy_team_scope";
   store.providerConnections.push({
     id: legacyConnectionId,

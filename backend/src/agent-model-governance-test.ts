@@ -33,6 +33,20 @@ async function main() {
   store.aiModelConfigs = [primary, fallback];
   assert.deepEqual(agentModelCandidates(store, actor, "planning", primary).map((item) => item.id), [primary.id, fallback.id]);
   assert.equal(agentModelCandidates(store, other, "planning").length, 0);
+  const localCodex = {
+    ...primary,
+    id: "model-local-codex",
+    provider: "local-codex",
+    model: "codex-cli",
+    apiKey: "",
+    lastTestStatus: "passed" as const,
+    webSearchStatus: "passed" as const,
+    localRunnerFallback: true,
+    updatedAt: "2026-07-20T03:00:00.000Z"
+  };
+  store.aiModelConfigs.unshift(localCodex);
+  assert.equal(agentModelCandidates(store, actor, "planning")[0]?.id, localCodex.id);
+  store.aiModelConfigs.shift();
 
   const requested: string[] = [];
   const content = await callGovernedAgentModel({

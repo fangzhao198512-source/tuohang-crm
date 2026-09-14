@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  aiModelCanRun,
   aiGenerateLeads,
   callAiModel,
   callAiModelWithWebSearch,
@@ -11,6 +12,15 @@ import {
   aiSearchTimeoutMs,
   createAiSearchProvider
 } from "./ai-search-provider.js";
+import { LOCAL_CODEX_SEARCH_ADAPTER_VERSION } from "./ai-search-adapter-versions.js";
+import { resolveAiSearchAdapterVersion } from "./ai-search-runtime-resolution.js";
+import {
+  createLocalCodexSearchProvider,
+  LOCAL_CODEX_LEAD_LIMIT,
+  localCodexLeadRecordsFromText,
+  LOCAL_CODEX_LEAD_TIMEOUT_SECONDS,
+  LOCAL_CODEX_MAX_PAGES
+} from "./local-codex-ai.js";
 import {
   ProviderHttpStatusError,
   providerErrorFromUnknown
@@ -18,7 +28,7 @@ import {
 import { setProviderHttpTestTransport } from "./provider-http-client.js";
 import { executeProviderSearch } from "./provider-runtime.js";
 import { providerSnapshotVersionsMatch } from "./prospect-provider-dispatcher.js";
-import type { AiModelConfig, ProviderCatalogItem } from "./types.js";
+import type { AiModelConfig, ProviderCatalogItem, SessionUser } from "./types.js";
 
 const originalAiSearchTimeout = process.env.AI_SEARCH_TIMEOUT_MS;
 delete process.env.AI_SEARCH_TIMEOUT_MS;
@@ -70,6 +80,24 @@ function config(overrides: Partial<AiModelConfig> = {}): AiModelConfig {
     ...overrides
   };
 }
+
+assert.equal(aiModelCanRun(config()), true);
+assert.equal(aiModelCanRun(config({ enabled: false })), false);
+assert.equal(aiModelCanRun(config({ apiKey: "" })), false);
+assert.equal(aiModelCanRun(config({
+  provider: "local-codex",
+  model: "codex-cli",
+  apiKey: "",
+  lastTestStatus: "passed",
+  localRunnerFallback: true
+})), true);
+assert.equal(aiModelCanRun(config({
+  provider: "local-codex",
+  model: "codex-cli",
+  apiKey: "",
+  lastTestStatus: "passed",
+  localRunnerFallback: false
+})), false);
 
 const rejected = new Response(JSON.stringify({
   error: {
@@ -242,6 +270,93 @@ assert.match(webSearchResult.content, /Verified company/u);
 const runtimeProvider = createAiSearchProvider(config());
 assert.equal(runtimeProvider.adapterVersion, AI_SEARCH_ADAPTER_VERSION);
 assert.equal(runtimeProvider.contractVersion, "1.0");
+const localCodexConfig = config({
+  provider: "local-codex",
+  model: "codex-cli",
+  apiKey: "",
+  lastTestStatus: "passed",
+  webSearchStatus: "passed",
+  localRunnerFallback: true
+});
+const localCodexSnapshotStore = {
+  aiModelConfigs: [localCodexConfig],
+  providerConnections: []
+} as unknown as Parameters<typeof resolveAiSearchAdapterVersion>[0];
+const localCodexProvider = createLocalCodexSearchProvider(
+  localCodexConfig,
+  {
+    id: localCodexConfig.ownerId,
+    teamId: localCodexConfig.teamId
+  } as SessionUser
+);
+assert.equal(LOCAL_CODEX_LEAD_LIMIT, 5);
+assert.equal(LOCAL_CODEX_LEAD_TIMEOUT_SECONDS, 600);
+assert.equal(LOCAL_CODEX_MAX_PAGES, 4);
+assert.equal(LOCAL_CODEX_SEARCH_ADAPTER_VERSION, "local-codex-search-v4");
+assert.equal(localCodexProvider.adapterVersion, LOCAL_CODEX_SEARCH_ADAPTER_VERSION);
+assert.equal(
+  localCodexProvider.networkPolicy.timeoutMs,
+  (LOCAL_CODEX_LEAD_TIMEOUT_SECONDS + 20) * 1_000
+);
+const localCodexBatch = localCodexLeadRecordsFromText(JSON.stringify({
+  companies: [
+    {
+      company: "Alpha Motors GmbH",
+      officialWebsite: "https://alpha-motors.example/products",
+      country: "Germany",
+      business: "Electric motor distributor",
+      description: "Official distributor catalogue",
+      contactName: "Sales Department",
+      email: "Sales@Alpha-Motors.example",
+      phone: "+49 (30) 1234 5678",
+      contactPage: "https://alpha-motors.example/contact"
+    },
+    {
+      company: "Alpha Motor Trading",
+      officialWebsite: "https://alpha-motors.example/about",
+      country: "Germany",
+      business: "Duplicate"
+    },
+    {
+      company: "Unsafe Motors",
+      officialWebsite: "http://unsafe.example",
+      country: "Germany",
+      business: "Unverified"
+    },
+    {
+      company: "Beta Drives AG",
+      officialWebsite: "https://beta-drives.example/",
+      country: "Germany",
+      business: "Industrial drives distributor"
+    }
+  ]
+}), {
+  goal: "find motor distributors",
+  productKeywords: "electric motors",
+  countries: "Germany",
+  industry: "industrial automation",
+  customerType: "distributor",
+  excludeKeywords: "",
+  limit: 5
+});
+assert.deepEqual(localCodexBatch.map((item) => item.company), [
+  "Alpha Motors GmbH",
+  "Beta Drives AG"
+]);
+assert.equal(localCodexBatch.every((item) => item.officialWebsite?.startsWith("https://")), true);
+assert.equal(localCodexBatch[0]?.contact, "Sales Department");
+assert.equal(localCodexBatch[0]?.contactInfo, "sales@alpha-motors.example · +493012345678");
+assert.equal(localCodexBatch[0]?.sourceUrl, "https://alpha-motors.example/contact");
+assert.equal(localCodexBatch[0]?.recordType, "contact_evidence");
+assert.ok(localCodexBatch[0]?.matchedFields?.includes("contactInfo"));
+assert.equal(
+  resolveAiSearchAdapterVersion(
+    localCodexSnapshotStore,
+    localCodexConfig.teamId,
+    localCodexConfig.ownerId
+  ),
+  LOCAL_CODEX_SEARCH_ADAPTER_VERSION
+);
 assert.equal(providerSnapshotVersionsMatch({
   providerCode: "ai_search",
   runtimeAdapterVersion: runtimeProvider.adapterVersion,
@@ -343,6 +458,69 @@ await assert.rejects(
     && "code" in error
     && (error as { code?: unknown }).code === "AI_MODEL_RESPONSE_INVALID"
 );
+
+const leadQuery = {
+  goal: "find distributors",
+  productKeywords: "industrial lighting",
+  countries: "United States",
+  industry: "lighting",
+  customerType: "distributor",
+  excludeKeywords: "",
+  limit: 2
+};
+await assert.rejects(
+  aiGenerateLeads(
+    leadQuery,
+    config({ provider: "openai", model: "gpt-5.5", webSearchStatus: "untested" }),
+    async () => new Response(JSON.stringify({ choices: [{ message: { content: "unused" } }] }), { status: 200 })
+  ),
+  (error: unknown) => error instanceof Error
+    && "code" in error
+    && (error as { code?: unknown }).code === "AI_WEB_SEARCH_NOT_TESTED"
+);
+
+const verifiedLeads = await aiGenerateLeads(
+  leadQuery,
+  config({ provider: "openai", model: "gpt-5.5", baseUrl: "https://model.example/v1", webSearchStatus: "passed" }),
+  async (url) => {
+    assert.equal(url, "https://model.example/v1/responses");
+    return new Response(JSON.stringify({
+      output: [
+        { type: "web_search_call", action: { query: "industrial lighting distributors United States" } },
+        {
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: JSON.stringify({ companies: [
+              { company: "Example Lighting", website: "https://example.com/company", country: "United States", business: "Distributor" },
+              { company: "Uncited Lighting", website: "https://uncited.example", country: "United States", business: "Distributor" }
+            ] }),
+            annotations: [{ type: "url_citation", title: "Example official", url: "https://example.com/company" }]
+          }]
+        }
+      ]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }
+);
+assert.equal(verifiedLeads.length, 2);
+assert.equal(verifiedLeads[0]?.officialWebsite, "https://example.com/company");
+assert.equal(verifiedLeads[1]?.officialWebsite, "");
+assert.match(verifiedLeads[1]?.description || "", /未被 Web Search 引用确认/u);
+
+const ordinaryModelLeads = await aiGenerateLeads(
+  leadQuery,
+  config({ provider: "deepseek", model: "deepseek-chat", lastTestStatus: "passed", webSearchStatus: "unsupported" }),
+  async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify({ companies: [{
+      company: "Ordinary Model Candidate",
+      website: "https://model-guessed.example",
+      country: "United States",
+      business: "Distributor"
+    }] }) } }]
+  }), { status: 200, headers: { "content-type": "application/json" } })
+);
+assert.equal(ordinaryModelLeads[0]?.officialWebsite, "");
+assert.match(ordinaryModelLeads[0]?.description || "", /未被 Web Search 引用确认/u);
 
 await assert.rejects(
   readAiJson(new Response("<html>Bad gateway</html>", {

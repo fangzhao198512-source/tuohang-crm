@@ -258,9 +258,51 @@ export interface ApprovalDetail {
   connectionDisplayName: string;
 }
 
-const iso = (value: Date | null) => value ? value.toISOString() : "";
-const json = (value: unknown) => JSON.stringify(value || {});
+export function integrationMysqlDateToIso(value: Date | null) {
+  if (!value) return "";
+  return new Date(Date.UTC(
+    value.getFullYear(), value.getMonth(), value.getDate(),
+    value.getHours(), value.getMinutes(), value.getSeconds(), value.getMilliseconds()
+  )).toISOString();
+}
+
+const iso = integrationMysqlDateToIso;
+const json = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value || {});
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+const mysqlPoolProxies = new WeakMap<object, object>();
+
+function normalizeMysqlValues(values: unknown): unknown {
+  if (!Array.isArray(values)) return values;
+  return values.map((value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u.test(value)) return value;
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.getTime())) return value;
+    return parsed.toISOString().slice(0, 23).replace("T", " ");
+  });
+}
+
+function mysqlCompatiblePool<T extends Pool | PoolConnection>(target: T): T {
+  const existing = mysqlPoolProxies.get(target);
+  if (existing) return existing as T;
+  const proxy = new Proxy(target, {
+    get(current, property) {
+      const value = Reflect.get(current, property, current);
+      if (property === "execute" || property === "query") {
+        const call = value as (...args: unknown[]) => unknown;
+        return (sql: unknown, values?: unknown) => call.call(current, sql, normalizeMysqlValues(values));
+      }
+      if (property === "getConnection") {
+        const call = value as () => Promise<PoolConnection>;
+        return async () => mysqlCompatiblePool(await call.call(current));
+      }
+      return typeof value === "function" ? value.bind(current) : value;
+    }
+  });
+  mysqlPoolProxies.set(target, proxy);
+  mysqlPoolProxies.set(proxy, proxy);
+  return proxy;
+}
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -439,7 +481,13 @@ async function transaction<T>(pool: Pool, work: (connection: PoolConnection) => 
 }
 
 export class MysqlIntegrationControlRepository extends MysqlIntegrationRepository {
-  constructor(private readonly controlPool: Pool) { super(controlPool); }
+  private readonly controlPool: Pool;
+
+  constructor(controlPool: Pool) {
+    const compatiblePool = mysqlCompatiblePool(controlPool);
+    super(compatiblePool);
+    this.controlPool = compatiblePool;
+  }
 
   async upsertConnector(connector: ConnectorDefinition) {
     await this.controlPool.execute(
@@ -1225,7 +1273,7 @@ export class MysqlIntegrationControlRepository extends MysqlIntegrationRepositor
       if (!row) return { kind: "not_found" as const };
       if (row.approval_status !== "pending" || row.call_status !== "awaiting_approval") return { kind: "state" as const };
       const now = new Date().toISOString();
-      if (row.expires_at.getTime() <= Date.now()) {
+      if (Date.parse(integrationMysqlDateToIso(row.expires_at)) <= Date.now()) {
         await connection.execute("UPDATE integration_approvals SET approval_status='expired',updated_at=? WHERE id=?", [now, id]);
         await connection.execute("UPDATE integration_tool_calls SET call_status='cancelled',finished_at=?,updated_at=? WHERE id=?", [now, now, row.call_id]);
         return { kind: "expired" as const };

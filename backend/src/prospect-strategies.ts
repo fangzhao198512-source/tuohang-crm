@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { domainToASCII } from "node:url";
 import { z } from "zod";
 import { decryptProviderConfiguration } from "./credential-security.js";
+import { aiLeadFinderReadiness } from "./ai-web-search-policy.js";
 import { getProvider } from "./lead-providers.js";
 import { assertProviderOperationPolicy } from "./provider-runtime.js";
 import { activeProspectRunsForStrategy } from "./prospect-run-guards.js";
@@ -952,19 +953,30 @@ function providerReadinessIssues(
     );
     if (!catalog) continue;
     if (plan.providerId === "ai_search") {
-      const ready = store.aiModelConfigs.some((item) =>
+      const externalWebsiteSearchReady = store.providerConnections.some((item) =>
         item.ownerId === strategy.ownerId
         && item.teamId === strategy.teamId
-        && item.enabled
-        && item.useLeadFinder
-        && Boolean(item.apiKey)
+        && item.scope === "personal"
+        && item.status === "active"
+        && ["brave", "serper", "serpapi", "google_places"].includes(item.providerId)
       );
-      if (!ready) {
+      const config = store.aiModelConfigs
+        .filter((item) =>
+          item.ownerId === strategy.ownerId
+          && item.teamId === strategy.teamId
+          && item.enabled
+          && item.useLeadFinder
+        )
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+      const readiness = config
+        ? aiLeadFinderReadiness(config, externalWebsiteSearchReady)
+        : null;
+      if (!readiness?.ready) {
         issues.push({
           code: "AI_PROVIDER_NOT_READY",
           field: "providerPlan",
           providerId: plan.providerId,
-          message: "AI 搜索尚未配置可用于自动获客的启用模型"
+          message: readiness?.message || "AI 搜索尚未配置可执行模型"
         });
       }
       continue;

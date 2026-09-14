@@ -90,6 +90,48 @@ function parseManifest(value: unknown): WorkerConnectorManifest {
   return validated as ActiveConnectorManifest;
 }
 
+export function integrationMysqlDateToIso(value: Date | null) {
+  if (!value) return "";
+  return new Date(Date.UTC(
+    value.getFullYear(), value.getMonth(), value.getDate(),
+    value.getHours(), value.getMinutes(), value.getSeconds(), value.getMilliseconds()
+  )).toISOString();
+}
+
+const mysqlPoolProxies = new WeakMap<object, object>();
+
+function normalizeMysqlValues(values: unknown): unknown {
+  if (!Array.isArray(values)) return values;
+  return values.map((value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u.test(value)) return value;
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.getTime())) return value;
+    return parsed.toISOString().slice(0, 23).replace("T", " ");
+  });
+}
+
+function mysqlCompatiblePool<T extends Pool | PoolConnection>(target: T): T {
+  const existing = mysqlPoolProxies.get(target);
+  if (existing) return existing as T;
+  const proxy = new Proxy(target, {
+    get(current, property) {
+      const value = Reflect.get(current, property, current);
+      if (property === "execute" || property === "query") {
+        const call = value as (...args: unknown[]) => unknown;
+        return (sql: unknown, values?: unknown) => call.call(current, sql, normalizeMysqlValues(values));
+      }
+      if (property === "getConnection") {
+        const call = value as () => Promise<PoolConnection>;
+        return async () => mysqlCompatiblePool(await call.call(current));
+      }
+      return typeof value === "function" ? value.bind(current) : value;
+    }
+  });
+  mysqlPoolProxies.set(target, proxy);
+  mysqlPoolProxies.set(proxy, proxy);
+  return proxy;
+}
+
 async function transaction<T>(pool: Pool, work: (connection: PoolConnection) => Promise<T>) {
   const connection = await pool.getConnection();
   try {
@@ -109,7 +151,7 @@ export class IntegrationWorkerRepository {
   constructor(readonly pool: Pool) {}
 
   static create(databaseUrl: string) {
-    return new IntegrationWorkerRepository(mysql.createPool({ uri: databaseUrl, connectionLimit: 6 }));
+    return new IntegrationWorkerRepository(mysqlCompatiblePool(mysql.createPool({ uri: databaseUrl, connectionLimit: 6 })));
   }
 
   async close() { await this.pool.end(); }
@@ -411,7 +453,7 @@ export class IntegrationWorkerRepository {
       changeTypes: row.change_types,
       clientStateHash: row.client_state_hash,
       status: row.subscription_status,
-      expiresAt: row.expires_at?.toISOString() || ""
+      expiresAt: integrationMysqlDateToIso(row.expires_at)
     } : null;
   }
 
@@ -545,7 +587,7 @@ export class IntegrationWorkerRepository {
       redirectUri: row.redirect_uri,
       issuer: row.issuer,
       resourceUri: row.resource_uri,
-      expiresAt: row.expires_at.toISOString(),
+      expiresAt: integrationMysqlDateToIso(row.expires_at),
       connectionId: row.connection_id,
       connectorId: row.connector_id,
       teamId: row.team_id,
@@ -650,7 +692,7 @@ export class IntegrationWorkerRepository {
       credentialType: row.credential_type,
       encryptedValue: row.encrypted_value,
       tokenFingerprint: row.token_fingerprint,
-      expiresAt: row.expires_at?.toISOString() || "",
+      expiresAt: integrationMysqlDateToIso(row.expires_at),
       connectionId: row.connection_id,
       connectorId: row.connector_id,
       teamId: row.team_id,
@@ -894,7 +936,7 @@ export class IntegrationWorkerRepository {
         toolSnapshotId: row.tool_snapshot_id, remoteName: row.remote_name, schemaHash: row.schema_hash,
         inputArtifactId: row.input_artifact_id, encryptedInput: row.encrypted_value,
         reviewJson: JSON.stringify(row.review_json || {}),
-        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+        createdAt: row.created_at instanceof Date ? integrationMysqlDateToIso(row.created_at) : String(row.created_at),
         manifest: parseManifest(row.manifest_json)
       };
     });

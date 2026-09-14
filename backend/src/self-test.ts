@@ -377,8 +377,8 @@ try {
     body: "{}"
   });
   if (missingVisionConfig.response.status !== 422
-    || !String(missingVisionConfig.json.message || "").includes("视觉模型")) {
-    throw new Error("ocr missing vision config must be explicit");
+    || !/(图片识别|视觉模型|本[机地] Codex|名片.*(?:图片|字段))/u.test(String(missingVisionConfig.json.message || ""))) {
+    throw new Error(`ocr missing vision config must be explicit: status=${missingVisionConfig.response.status}, message=${String(missingVisionConfig.json.message || "<empty>")}`);
   }
 
   const ocrAiConfig = getStore().aiModelConfigs.find((item) => item.ownerId === "u_sales_shirley");

@@ -133,26 +133,42 @@ function classifyField(field: string): DataClassification {
   return "public";
 }
 
+function hasEgressValue(value: unknown, depth = 0): boolean {
+  if (depth > 8 || value === null || value === undefined) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.some((item) => hasEgressValue(item, depth + 1));
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>)
+      .some((item) => hasEgressValue(item, depth + 1));
+  }
+  return true;
+}
+
 function nestedSecretPaths(value: unknown, prefix = "", depth = 0): string[] {
-  if (depth > 8 || !value || typeof value !== "object") return [];
+  if (depth > 8 || !hasEgressValue(value, depth) || typeof value !== "object") return [];
   if (Array.isArray(value)) return value.slice(0, 100).flatMap((item, index) => nestedSecretPaths(item, `${prefix}[${index}]`, depth + 1));
   return Object.entries(value as Record<string, unknown>).slice(0, 200).flatMap(([field, item]) => {
     const path = prefix ? `${prefix}.${field}` : field;
+    if (!hasEgressValue(item, depth + 1)) return [];
     return classifyField(field) === "secret" ? [path] : nestedSecretPaths(item, path, depth + 1);
   });
 }
 
-function egressDecision(tool: ToolSnapshot, input: Record<string, unknown>) {
+export function integrationEgressDecision(tool: ToolSnapshot, input: Record<string, unknown>) {
   const review = parsedReview(tool);
   const policy = (review.dataEgressPolicy || {}) as Record<string, unknown>;
   const allowed = new Set((Array.isArray(policy.allowedClassifications)
     ? policy.allowedClassifications.map(String)
     : ["public", "business", "personal"]) as string[]);
   const configured = (policy.fieldClassifications || {}) as Record<string, unknown>;
-  const fields = Object.keys(input).sort().map((field) => ({
-    field,
-    classification: (String(configured[field] || classifyField(field)) as DataClassification)
-  }));
+  const fields = Object.entries(input)
+    .filter(([, value]) => hasEgressValue(value))
+    .map(([field]) => field)
+    .sort()
+    .map((field) => ({
+      field,
+      classification: (String(configured[field] || classifyField(field)) as DataClassification)
+    }));
   const denied = fields.filter((item) => item.classification === "secret" || !allowed.has(item.classification));
   for (const path of nestedSecretPaths(input)) {
     if (!denied.some((item) => item.field === path)) denied.push({ field: path, classification: "secret" });
@@ -1117,7 +1133,7 @@ export class IntegrationControlPlaneService {
     const scope = resolveDataScope(actor, {}, "integration.execute");
     if (!await this.repository.hasActiveGrant(tool, actor)) error("INTEGRATION_TOOL_GRANT_DENIED", "当前账号没有此工具授权", 403);
     const input = fieldFilteredInput(tool, rawInput);
-    const egress = egressDecision(tool, input);
+    const egress = integrationEgressDecision(tool, input);
     if (egress.denied.length) {
       error("INTEGRATION_DATA_EGRESS_DENIED", `以下字段不允许发送到外部服务：${egress.denied.map((item) => item.field).join("、")}`, 403);
     }

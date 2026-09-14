@@ -1387,15 +1387,24 @@ export class ProspectExecutionKernel {
     attempt.retryable = false;
     attempt.finishedAt = input.now;
     attempt.version += 1;
-    job.status = cancelled ? "cancelled" : "failed";
+    const partialSuccess = !cancelled && checkpoint.acceptedCount > 0;
+    job.status = cancelled
+      ? "cancelled"
+      : partialSuccess
+        ? "succeeded"
+        : "failed";
     job.nextAttemptAt = "";
     job.finishedAt = input.now;
     job.errorCode = cancelled
       ? "CANCELLED_BY_USER"
-      : "REQUEST_OUTCOME_UNKNOWN";
+      : partialSuccess
+        ? ""
+        : "REQUEST_OUTCOME_UNKNOWN";
     job.errorMessage = cancelled
       ? "任务已由用户取消"
-      : safeMessage(job.errorCode);
+      : partialSuccess
+        ? ""
+        : safeMessage(job.errorCode);
     shard.status = cancelled
       ? "cancelled"
       : checkpoint.acceptedCount > 0
@@ -2290,8 +2299,8 @@ export class ProspectExecutionKernel {
       : "succeeded";
     input.job.nextAttemptAt = "";
     input.job.finishedAt = input.now;
-    input.job.errorCode = input.errorCode || "";
-    input.job.errorMessage = input.errorMessage || "";
+    input.job.errorCode = input.status === "failed" ? input.errorCode || "" : "";
+    input.job.errorMessage = input.status === "failed" ? input.errorMessage || "" : "";
     this.releaseLease(input.lease, input.now, input.status);
     appendExecutionEvent(this.store, {
       teamId: input.run.teamId,
@@ -2335,8 +2344,8 @@ export class ProspectExecutionKernel {
       : "succeeded";
     input.job.nextAttemptAt = "";
     input.job.finishedAt = input.now;
-    input.job.errorCode = input.errorCode || "";
-    input.job.errorMessage = input.errorMessage || "";
+    input.job.errorCode = input.status === "failed" ? input.errorCode || "" : "";
+    input.job.errorMessage = input.status === "failed" ? input.errorMessage || "" : "";
     appendExecutionEvent(this.store, {
       teamId: input.run.teamId,
       ownerId: input.run.ownerId,
@@ -2567,24 +2576,25 @@ export class ProspectExecutionKernel {
         attempt.version += 1;
       } else {
         lease.releaseReason = "REQUEST_OUTCOME_UNKNOWN";
-        job.status = "failed";
-        job.nextAttemptAt = "";
-        job.finishedAt = now;
-        job.errorCode = "REQUEST_OUTCOME_UNKNOWN";
-        job.errorMessage = safeMessage(job.errorCode);
-        attempt.status = "request_outcome_unknown";
-        attempt.errorCode = job.errorCode;
-        attempt.errorMessage = job.errorMessage;
-        attempt.retryable = false;
-        attempt.finishedAt = now;
-        attempt.version += 1;
         const checkpoint = this.store.prospectExecutionCheckpoints.find(
           (item) =>
             item.teamId === lease.teamId
             && item.runId === lease.runId
             && item.shardId === lease.shardId
         );
-        shard.status = (checkpoint?.acceptedCount || 0) > 0
+        const partialSuccess = (checkpoint?.acceptedCount || 0) > 0;
+        job.status = partialSuccess ? "succeeded" : "failed";
+        job.nextAttemptAt = "";
+        job.finishedAt = now;
+        job.errorCode = partialSuccess ? "" : "REQUEST_OUTCOME_UNKNOWN";
+        job.errorMessage = partialSuccess ? "" : safeMessage(job.errorCode);
+        attempt.status = "request_outcome_unknown";
+        attempt.errorCode = "REQUEST_OUTCOME_UNKNOWN";
+        attempt.errorMessage = safeMessage(attempt.errorCode);
+        attempt.retryable = false;
+        attempt.finishedAt = now;
+        attempt.version += 1;
+        shard.status = partialSuccess
           ? "partial_success"
           : "failed";
         shard.updatedAt = now;
@@ -4732,6 +4742,11 @@ export class ProspectExecutionKernel {
             checkpoint.lastErrorCode = attempt.errorCode;
             checkpoint.lastErrorMessage = attempt.errorMessage;
             checkpoint.retryAfterAt = "";
+            // A terminal checkpoint must not retain a resumable cursor. Keeping
+            // the encrypted cursor here makes MySQL persistence reject the
+            // otherwise valid non-retryable failure during integrity checks.
+            checkpoint.encryptedCursor = "";
+            checkpoint.cursorHash = "";
             checkpoint.partial = checkpoint.acceptedCount > 0;
             checkpoint.completionReason = exhausted
               ? "CHECKPOINT_ATTEMPTS_EXHAUSTED"

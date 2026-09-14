@@ -323,6 +323,17 @@ function iso(value: unknown) {
   return date.toISOString();
 }
 
+function parseJsonStringArray(value: unknown): string[] {
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
+    return Array.isArray(parsed)
+      ? [...new Set(parsed.map((item) => String(item || "").trim()).filter(Boolean))]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function optionalIso(value: unknown) {
   return value ? iso(value) : "";
 }
@@ -1697,6 +1708,12 @@ function conversionCustomerFromRow(
     stage: String(row.stage || ""),
     amount: Number(row.amount || 0),
     health: Number(row.health || 0),
+    source: String(row.customer_source || ""),
+    productLines: parseJsonStringArray(row.product_lines_json),
+    primaryProductLine: String(row.primary_product_line || ""),
+    acquisitionCampaignIds: parseJsonStringArray(
+      row.acquisition_campaign_ids_json
+    ),
     nextReminder: String(row.next_reminder || ""),
     wecomBound: Boolean(row.wecom_bound),
     billingName: String(row.billing_name || ""),
@@ -1845,10 +1862,11 @@ async function insertConvertedCustomer(
   await connection.query(
     `INSERT INTO customers (
        id,company,country,contact,whatsapp,owner_id,team_id,stage,amount,health,
-       next_reminder,wecom_bound,billing_name,billing_address,
+       customer_source,product_lines_json,primary_product_line,
+       acquisition_campaign_ids_json,next_reminder,wecom_bound,billing_name,billing_address,
        document_contact,default_port_discharge,default_incoterm,
        default_payment_term
-     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       customer.id,
       customer.company,
@@ -1860,6 +1878,10 @@ async function insertConvertedCustomer(
       customer.stage,
       customer.amount,
       customer.health,
+      customer.source || "",
+      JSON.stringify(customer.productLines || []),
+      customer.primaryProductLine || customer.productLines?.[0] || "",
+      JSON.stringify(customer.acquisitionCampaignIds || []),
       customer.nextReminder,
       customer.wecomBound,
       customer.billingName,

@@ -103,6 +103,7 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
   });
 
   const accounts = accountsQuery.data ?? [];
+  const baileysEnabled = capabilitiesQuery.data?.providers.baileys ?? false;
   const selectedQrAccount = qrAccountId ? accounts.find((account) => account.id === qrAccountId) : undefined;
   const qrAccount = selectedQrAccount?.provider === "baileys" ? selectedQrAccount : null;
   const savedRetention = mediaRetentionQuery.data;
@@ -170,6 +171,10 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
   };
 
   const startQrLogin = (account: ChannelAccount) => {
+    if (!baileysEnabled) {
+      setError("当前运行环境仅接受 Meta Cloud API 官方通道，Baileys 非官方通道已关闭。");
+      return;
+    }
     setLoginSuccess(null);
     setError(null);
     setDismissedQrAccountId(null);
@@ -199,10 +204,17 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
         </div>
       </div>
 
-      <div className="notice warning-notice">
-        <ShieldAlert size={18} />
-        <div><strong>Baileys 是非官方通道</strong><span>适合本机验证和已接受风险的业务场景，无法承诺永久在线或零封号风险。</span></div>
-      </div>
+      {baileysEnabled ? (
+        <div className="notice warning-notice">
+          <ShieldAlert size={18} />
+          <div><strong>Baileys 是非官方通道</strong><span>适合本机验证和已接受风险的业务场景，无法承诺永久在线或零封号风险。</span></div>
+        </div>
+      ) : (
+        <div className="notice info-notice">
+          <ShieldAlert size={18} />
+          <div><strong>当前仅开放官方 WhatsApp 通道</strong><span>请使用 Meta Cloud API 创建账号；Baileys 非官方通道在此运行环境中已关闭。</span></div>
+        </div>
+      )}
       <section className="media-retention-bar">
         <div className="media-retention-title"><HardDrive size={18} /><span><strong>附件保留</strong><small>仅控制 CRM 本地副本</small></span></div>
         <div className="media-retention-controls">
@@ -223,7 +235,7 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
         <EmptyState
           icon={<Smartphone size={24} />}
           title="还没有 WhatsApp 账号"
-          description="创建 Baileys 账号扫码登录，或创建 Meta 官方账号完成配置。"
+          description={baileysEnabled ? "创建 Baileys 账号扫码登录，或创建 Meta 官方账号完成配置。" : "创建 Meta Cloud API 官方账号，然后完成应用与号码配置。"}
           action={<button className="button primary" onClick={() => setShowCreate(true)}><Plus size={16} /> 添加账号</button>}
         />
       ) : (
@@ -250,8 +262,8 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
                       {account.status === "waiting_qr" && account.qrDataUrl && <button className="icon-button" title="查看登录二维码" onClick={() => openQr(account.id)}><QrCode size={17} /></button>}
                       {account.provider === "meta" && <button className="icon-button" title="配置 Meta 官方 API" onClick={() => { onSelectAccount(account.id); onOpenAccessSettings(); }}><Settings2 size={17} /></button>}
                       {account.provider === "baileys" && account.status !== "connected" && account.status !== "waiting_qr" && (
-                        <button className="button compact" disabled={connect.isPending || reconnectForQr.isPending} onClick={() => startQrLogin(account)}>
-                          {connect.isPending || reconnectForQr.isPending ? <Spinner /> : <QrCode size={15} />} {["connecting", "reconnecting", "degraded"].includes(account.status) ? "重新扫码" : "扫码登录"}
+                        <button className="button compact" disabled={!baileysEnabled || connect.isPending || reconnectForQr.isPending} title={baileysEnabled ? undefined : "当前运行环境已关闭 Baileys 非官方通道"} onClick={() => startQrLogin(account)}>
+                          {connect.isPending || reconnectForQr.isPending ? <Spinner /> : <QrCode size={15} />} {!baileysEnabled ? "通道已关闭" : ["connecting", "reconnecting", "degraded"].includes(account.status) ? "重新扫码" : "扫码登录"}
                         </button>
                       )}
                       {account.provider !== "baileys" && !(account.provider === "demo" && !capabilitiesQuery.data?.demoProviderEnabled) && account.status !== "connected" && account.status !== "waiting_qr" && (
@@ -272,7 +284,7 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
         </div>
       )}
 
-      {showCreate && <CreateAccountModal demoProviderEnabled={capabilitiesQuery.data?.demoProviderEnabled ?? false} defaultProvider={integrationPreferenceQuery.data?.defaultProvider ?? "baileys"} onClose={() => setShowCreate(false)} onCreated={(account) => {
+      {showCreate && <CreateAccountModal baileysEnabled={baileysEnabled} demoProviderEnabled={capabilitiesQuery.data?.demoProviderEnabled ?? false} defaultProvider={integrationPreferenceQuery.data?.defaultProvider ?? "baileys"} onClose={() => setShowCreate(false)} onCreated={(account) => {
         setShowCreate(false);
         onSelectAccount(account.id);
         updateAccountCache(account);
@@ -306,11 +318,15 @@ export function AccountsPage({ selectedAccountId, onSelectAccount, onOpenWorkspa
   );
 }
 
-function CreateAccountModal({ demoProviderEnabled, defaultProvider, onClose, onCreated }: { demoProviderEnabled: boolean; defaultProvider: "baileys" | "meta"; onClose(): void; onCreated(account: ChannelAccount): void }) {
-  const [provider, setProvider] = useState<ProviderKind>(defaultProvider);
+function CreateAccountModal({ baileysEnabled, demoProviderEnabled, defaultProvider, onClose, onCreated }: { baileysEnabled: boolean; demoProviderEnabled: boolean; defaultProvider: "baileys" | "meta"; onClose(): void; onCreated(account: ChannelAccount): void }) {
+  const [provider, setProvider] = useState<ProviderKind>(baileysEnabled ? defaultProvider : "meta");
   const [riskAccepted, setRiskAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const create = useMutation({ mutationFn: api.createAccount, onSuccess: onCreated, onError: (reason) => setError(reason.message) });
+
+  useEffect(() => {
+    if (!baileysEnabled && provider === "baileys") setProvider("meta");
+  }, [baileysEnabled, provider]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -326,7 +342,8 @@ function CreateAccountModal({ demoProviderEnabled, defaultProvider, onClose, onC
   return (
     <Modal title="添加 WhatsApp 账号" onClose={onClose}>
       <form className="form-stack" onSubmit={submit}>
-        <label><span>通道</span><select value={provider} onChange={(event) => setProvider(event.target.value as ProviderKind)}><option value="baileys">Baileys 免费非官方通道</option><option value="meta">Meta Cloud API 官方通道</option>{demoProviderEnabled && <option value="demo">Demo 测试通道</option>}</select></label>
+        <label><span>通道</span><select value={provider} onChange={(event) => setProvider(event.target.value as ProviderKind)}>{baileysEnabled && <option value="baileys">Baileys 免费非官方通道</option>}<option value="meta">Meta Cloud API 官方通道</option>{demoProviderEnabled && <option value="demo">Demo 测试通道</option>}</select></label>
+        {!baileysEnabled && <div className="notice info-notice"><ShieldAlert size={16} /><span>当前运行环境仅接受 Meta 官方 WhatsApp 通道，因此不能创建 Baileys 账号或扫码登录。</span></div>}
         <div className="form-grid two"><label><span>账号名称</span><input name="name" required placeholder="例如：北美销售" /></label><label><span>号码（可选）</span><input name="phone" placeholder="登录后可自动获取" /></label></div>
         <div className="form-grid two"><label><span>用途标签</span><input name="purposeLabel" placeholder="例如：批发询盘" /></label><label><span>地区</span><input name="region" placeholder="例如：北美" /></label></div>
         <label><span>线索类型</span><input name="leadTypes" placeholder="批发，经销商，样品" /><small>使用逗号分隔，用于后续账号路由。</small></label>

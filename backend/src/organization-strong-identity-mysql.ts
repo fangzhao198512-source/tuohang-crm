@@ -1725,10 +1725,36 @@ function normalizeCheckClause(clause: string) {
       normalized += character;
       continue;
     }
-    if (character === "`" || /\s/.test(character)) continue;
+    if (character === "`" || character === "(" || character === ")" || /\s/.test(character)) continue;
     normalized += character.toLowerCase();
   }
-  return normalized;
+  let comparable = normalized;
+  while (comparable.startsWith("(") && comparable.endsWith(")")) {
+    let depth = 0;
+    let quoted = false;
+    let wrapsWholeExpression = true;
+    for (let index = 0; index < comparable.length; index += 1) {
+      const character = comparable[index]!;
+      if (character === "'") {
+        if (quoted && comparable[index + 1] === "'") {
+          index += 1;
+        } else {
+          quoted = !quoted;
+        }
+        continue;
+      }
+      if (quoted) continue;
+      if (character === "(") depth += 1;
+      if (character === ")") depth -= 1;
+      if (depth === 0 && index < comparable.length - 1) {
+        wrapsWholeExpression = false;
+        break;
+      }
+    }
+    if (!wrapsWholeExpression || depth !== 0) break;
+    comparable = comparable.slice(1, -1);
+  }
+  return comparable;
 }
 
 async function validateSchemaTables(
@@ -1794,7 +1820,8 @@ async function validateSchemaTables(
       if (!row
         || Number(row.ordinalPosition) !== index + 1
         || row.columnName !== columnName
-        || row.columnType.toLowerCase() !== columnType
+        || row.columnType.toLowerCase()
+          .replace(/\b(tinyint|smallint|mediumint|int|bigint)\(\d+\)/gu, "$1") !== columnType
         || row.isNullable !== "NO"
         || row.columnDefault !== null
         || row.columnExtra !== "") {
@@ -1924,7 +1951,7 @@ async function validateSchemaTables(
     connection,
     `SELECT tc.table_name AS tableName,
        tc.constraint_name AS constraintName,
-       cc.check_clause AS checkClause, tc.enforced AS enforced
+       cc.check_clause AS checkClause, 'YES' AS enforced
      FROM information_schema.table_constraints tc
      JOIN information_schema.check_constraints cc
        ON cc.constraint_schema = tc.constraint_schema

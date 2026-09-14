@@ -105,37 +105,46 @@ export async function runOneClaim(config: RunnerConfig, outerSignal?: AbortSigna
 
 export async function startRunner(config: RunnerConfig, signal: AbortSignal) {
   const client = new GoodJobRunnerClient({ serverUrl: config.serverUrl, token: config.token });
-  const browserService = await startBrowserService();
-  console.log(`[GoodJob Runner] 独立浏览器已就绪：${browserService.configuration.url}`);
-  let lastHeartbeat = 0;
-  let lastBrowserHealth = 0;
-  let failures = 0;
-  try {
-    while (!signal.aborted) {
-      if (Date.now() - lastBrowserHealth > 10_000) {
-        const [mcpReady, chromeReady] = await Promise.all([
-          isBrowserServiceReachable(browserService.configuration),
-          isBrowserCdpReady(browserService.configuration)
-        ]);
-        if (!mcpReady || !chromeReady) throw new Error("独立浏览器服务已停止，Runner 将自动重启");
-        lastBrowserHealth = Date.now();
-      }
-      try {
-        if (Date.now() - lastHeartbeat > 10_000) {
-          await client.heartbeat({ ...(await runnerIdentity(config.workspaces)), lastError: "" });
-          lastHeartbeat = Date.now();
+  while (!signal.aborted) {
+    let browserService: Awaited<ReturnType<typeof startBrowserService>> | null = null;
+    try {
+      browserService = await startBrowserService();
+      console.log(`[GoodJob Runner] 独立浏览器已就绪：${browserService.configuration.url}`);
+      let lastHeartbeat = 0;
+      let lastBrowserHealth = 0;
+      let failures = 0;
+      while (!signal.aborted) {
+        if (Date.now() - lastBrowserHealth > 10_000) {
+          const [mcpReady, chromeReady] = await Promise.all([
+            isBrowserServiceReachable(browserService.configuration),
+            isBrowserCdpReady(browserService.configuration)
+          ]);
+          if (!mcpReady || !chromeReady) throw new Error("独立浏览器服务已停止，Runner 将自动重启");
+          lastBrowserHealth = Date.now();
         }
-        const handled = await runOneClaim(config, signal, browserService.configuration.url);
-        failures = 0;
-        if (!handled) await sleep(2_000);
-      } catch (error) {
-        failures += 1;
-        const message = error instanceof Error ? error.message : "Runner 请求失败";
-        if (failures === 1 || failures % 10 === 0) console.error(`[GoodJob Runner] ${message}`);
-        await sleep(Math.min(15_000, 1_000 * failures));
+        try {
+          if (Date.now() - lastHeartbeat > 10_000) {
+            await client.heartbeat({ ...(await runnerIdentity(config.workspaces)), lastError: "" });
+            lastHeartbeat = Date.now();
+          }
+          const handled = await runOneClaim(config, signal, browserService.configuration.url);
+          failures = 0;
+          if (!handled) await sleep(2_000);
+        } catch (error) {
+          failures += 1;
+          const message = error instanceof Error ? error.message : "Runner 请求失败";
+          if (failures === 1 || failures % 10 === 0) console.error(`[GoodJob Runner] ${message}`);
+          await sleep(Math.min(15_000, 1_000 * failures));
+        }
       }
+    } catch (error) {
+      if (!signal.aborted) {
+        const message = error instanceof Error ? error.message : "Runner 服务异常";
+        console.error(`[GoodJob Runner] ${message}`);
+      }
+    } finally {
+      await browserService?.stop();
     }
-  } finally {
-    await browserService.stop();
+    if (!signal.aborted) await sleep(2_000);
   }
 }

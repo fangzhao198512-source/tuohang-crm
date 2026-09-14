@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile, readFile, readdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import yaml from "js-yaml";
+import { catalogView, saveProduct, uploadMaterial, materialFile, validateMaterial, unbindMaterial } from "./leadgen-catalog.js";
+
+// All mutations use a fresh fixture directory, never the live CRM catalog.
+const root = await mkdtemp(path.join(os.tmpdir(), "goodjob-catalog-test-"));
+const file = path.join(root, "leadgen_product_catalog.yaml");
+const state = '{"last_cycle":{"product_id":"fan","new_reached":1},"product_cycles":{"other":{"new_reached":2}},"manual_handoffs":["keep"]}';
+await writeFile(path.join(root, "leadgen_state.json"), state);
+const existing = { product_id: "fan", company_name: "Existing", display_name: "Fan", brand: "CFY", website: "https://example.com", target_roles: ["Purchaser"], status: "active", handoff_to: "Owner", materials: {}, identity_claim_policy: "Preserve verified facts only", outreach_hold: false };
+await writeFile(file, yaml.dump({ version: 1, engine: { stop_on_reply: true, extension: "keep" }, products: [existing] }));
+let view = await catalogView(root);
+assert.equal(view.products[0].missing.length, 0);
+assert.equal(view.runtime.product_cycles.other.new_reached, 2);
+const blank = { revision: view.revision, company_name: "", display_name: "", brand: "", website: "", description: "", keywords: [], target_roles: [], crm_product_ids: [], max_new_reach_per_cycle: 3, status: "draft", handoff_to: "", primary_contact_note: "" };
+await assert.rejects(saveProduct({ ...blank, status: "active" }, "test", root), /暂不能启用/);
+assert.equal((await catalogView(root)).revision, view.revision);
+const draft = await saveProduct(blank, "test", root);
+assert.equal(draft.products.length, 2);
+assert.equal(draft.products[1].status, "draft");
+await assert.rejects(saveProduct(blank, "test", root), /刷新/);
+const valid = { ...blank, product_id: draft.saved_product_id, revision: draft.revision, company_name: "Second", display_name: "Motor", brand: "M", target_roles: ["Purchaser"], handoff_to: "Owner", status: "active" };
+await assert.rejects(saveProduct(valid, "test", root), /官网或可用产品资料/);
+const uploaded = await uploadMaterial(valid.product_id, draft.revision, "../产品.pdf", Buffer.from("%PDF-1.7\nfixture"), root);
+const product = uploaded.products.find(p => p.product_id === valid.product_id)!;
+assert.equal(product.files[0].name, "产品.pdf");
+assert.equal(product.files[0].available, true);
+assert.ok(path.resolve((await materialFile(valid.product_id, product.files[0].key, root)).path).startsWith(root + path.sep));
+await assert.rejects(materialFile(valid.product_id, "../../leadgen_state.json", root), /不存在/);
+await assert.rejects(materialFile("fan", product.files[0].key, root), /不存在/);
+assert.throws(() => validateMaterial("wrong.pdf", Buffer.from("MZ executable")), /内容格式/);
+assert.throws(() => validateMaterial("big.pdf", Buffer.alloc(30 * 1024 * 1024 + 1)), /30 MB/);
+assert.throws(() => validateMaterial("script.html", Buffer.from("<script>")), /内容格式/);
+const activated = await saveProduct({ ...valid, revision: uploaded.revision }, "test", root, [{ id: "crm-motor", description: "Verified motor facts" }]);
+assert.equal(activated.products[1].status, "active");
+assert.equal(activated.products[1].linked_product_facts[0].id, "crm-motor");
+await assert.rejects(unbindMaterial(valid.product_id, product.files[0].key, activated.revision, root), /先暂停/);
+const results = await Promise.allSettled([
+  saveProduct({ ...valid, revision: activated.revision, status: "paused" }, "test", root),
+  saveProduct({ ...valid, revision: activated.revision, status: "paused" }, "test", root)
+]);
+assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+view = await catalogView(root);
+assert.equal(view.products[1].status, "paused");
+const keptPath = (await materialFile(valid.product_id, product.files[0].key, root)).path;
+view = await unbindMaterial(valid.product_id, product.files[0].key, view.revision, root);
+assert.equal(view.products[1].files.length, 0);
+assert.equal((await readFile(keptPath)).subarray(0, 5).toString(), "%PDF-");
+await writeFile(path.join(root, ".leadgen-catalog.lock"), "2147483000:dead-test-process");
+view = await saveProduct({ ...valid, revision: view.revision, status: "paused" }, "test", root);
+assert.equal(view.products[1].status, "paused");
+assert.equal(view.products[0].identity_claim_policy, existing.identity_claim_policy);
+assert.equal(view.products[0].outreach_hold, false);
+assert.equal((yaml.load(await readFile(file, "utf8")) as any).engine.extension, "keep");
+assert.equal(await readFile(path.join(root, "leadgen_state.json"), "utf8"), state);
+assert.ok((await readdir(path.join(root, "output", "leadgen-config-backups"))).length >= 4);
+assert.equal((await readdir(root)).some(name => name.endsWith(".lock") || name.endsWith(".tmp")), false);
+console.log("PASS: drafts, activation requirements, upload/download isolation, invalid files, conflicts, linked facts, pause, preserved policies/state and backups. Fixture:", root);

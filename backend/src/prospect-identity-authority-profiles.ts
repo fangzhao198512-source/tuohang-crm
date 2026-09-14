@@ -62,6 +62,20 @@ export const PROSPECT_IDENTITY_AUTHORITY_PROFILES: OrganizationIdentityAuthority
     normalizerVersions: ["fr-siren-normalizer-v1"],
     validatorVersions: ["fr-government-provider-record-v1"]
   }]
+}, {
+  profileCode: "official-website-business-identity",
+  profileVersion: "v1",
+  providerCode: "ai_search",
+  endpointCode: COMPANY_ENDPOINT,
+  allowMultiIdentifierSubjectBinding: true,
+  rules: [{
+    kind: "registration_number",
+    scheme: "official-website-domain-v1",
+    jurisdictions: ["*"],
+    entityTypes: ["legal_entity"],
+    normalizerVersions: ["official-website-domain-normalizer-v1"],
+    validatorVersions: ["official-website-company-email-business-v1"]
+  }]
 }];
 
 export interface ProspectOfficialIdentityMatch {

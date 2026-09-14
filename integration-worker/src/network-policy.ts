@@ -22,6 +22,18 @@ function blockedIpv4(address: string) {
     || a >= 224;
 }
 
+export function isSyntheticProxyIpv4(address: string) {
+  const octets = address.split(".").map(Number);
+  return octets.length === 4
+    && octets.every((item) => Number.isInteger(item) && item >= 0 && item <= 255)
+    && octets[0] === 198
+    && (octets[1] === 18 || octets[1] === 19);
+}
+
+export function isSyntheticProxyIpv6(address: string) {
+  return address.toLowerCase().startsWith("fd7a:746f:6c69:6e65:66:");
+}
+
 function blockedIpv6(address: string) {
   const normalized = address.toLowerCase();
   return normalized === "::"
@@ -65,7 +77,12 @@ export async function validateMcpEndpoint(rawUrl: string | URL, policy: Endpoint
   if (!addresses.length) throw new Error("INTEGRATION_ENDPOINT_BLOCKED: endpoint DNS 无可用地址");
   for (const entry of addresses) {
     const family = isIP(entry.address);
-    if ((family === 4 && blockedIpv4(entry.address)) || (family === 6 && blockedIpv6(entry.address))) {
+    const approvedSyntheticProxy = process.env.INTEGRATION_ALLOW_PROXY_FAKE_IP === "true"
+      && url.protocol === "https:"
+      && !isIP(hostname)
+      && ((family === 4 && isSyntheticProxyIpv4(entry.address))
+        || (family === 6 && isSyntheticProxyIpv6(entry.address)));
+    if (!approvedSyntheticProxy && ((family === 4 && blockedIpv4(entry.address)) || (family === 6 && blockedIpv6(entry.address)))) {
       throw new Error("INTEGRATION_ENDPOINT_BLOCKED: endpoint 解析到私网或保留地址");
     }
   }

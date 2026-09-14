@@ -51,7 +51,7 @@ function executionEnvironment() {
     process.env.GOODJOB_CODE_MODE_HOST_DIR || "",
     "/Applications/ChatGPT.app/Contents/Resources",
     join(homedir(), ".codex", "plugins", ".plugin-appserver")
-  ].filter((directory) => directory && existsSync(join(directory, "codex-code-mode-host")));
+  ].filter((directory) => directory && codeModeHostPath(directory));
   const current = String(process.env.PATH || "").split(delimiter).filter(Boolean);
   const localHosts = "127.0.0.1,localhost";
   const noProxy = [localHosts, process.env.NO_PROXY || "", process.env.no_proxy || ""].filter(Boolean).join(",");
@@ -64,10 +64,16 @@ function executionEnvironment() {
   };
 }
 
+function codeModeHostPath(directory: string) {
+  const base = join(directory, "codex-code-mode-host");
+  if (existsSync(base)) return base;
+  if (process.platform === "win32" && existsSync(`${base}.exe`)) return `${base}.exe`;
+  return "";
+}
+
 export function codexCodeModeHost(binary: string) {
   try {
-    const host = join(dirname(realpathSync(binary)), "codex-code-mode-host");
-    return existsSync(host) ? host : "";
+    return codeModeHostPath(dirname(realpathSync(binary)));
   } catch {
     return "";
   }
@@ -75,6 +81,13 @@ export function codexCodeModeHost(binary: string) {
 
 export function resolveCodexBinary(configured = process.env.GOODJOB_CODEX_BIN || "codex") {
   if (codexCodeModeHost(configured)) return configured;
+  const executable = process.platform === "win32" ? "codex.exe" : "codex";
+  const pathCandidate = String(process.env.PATH || "")
+    .split(delimiter)
+    .filter(Boolean)
+    .map((directory) => join(directory, executable))
+    .find((candidate) => existsSync(candidate) && codexCodeModeHost(candidate));
+  if (pathCandidate) return pathCandidate;
   if (process.platform === "darwin" && existsSync(CHATGPT_CODEX_BINARY) && codexCodeModeHost(CHATGPT_CODEX_BINARY)) {
     return CHATGPT_CODEX_BINARY;
   }
@@ -94,7 +107,7 @@ function mcpStage(item: Record<string, unknown>) {
 function taskPrompt(prompt: string, browserMcpUrl = "") {
   if (!browserMcpUrl) return prompt;
   return `本次任务已连接 GoodJob 独立受控浏览器 MCP，服务名为 goodjob_browser。
-遇到打开网页、搜索、点击、输入、读取页面或保持页面打开等浏览器任务时，必须使用 goodjob_browser 提供的 Playwright 工具完成实际操作。
+查找公开互联网候选时优先使用 Codex 原生 web_search；需要确认官网内容、点击、输入、读取页面或保持页面打开时，必须使用 goodjob_browser 提供的 Playwright 工具完成实际访问。
 不要改用 browser@openai-bundled、chrome@openai-bundled、node_repl 或浏览器扩展。用户所说的“打开 Chrome/浏览器”默认指这个独立受控浏览器，除非用户明确要求操作其个人浏览器。
 非浏览器任务不需要调用该工具。任务完成后不要主动关闭用户要求保留的页面。
 
@@ -165,6 +178,8 @@ export async function executeCodexTask(task: ClaimedTask, options: CodexExecutio
   const args = [
     ...(options.codexArgumentPrefix || []),
     ...(options.browserMcpUrl ? ["-c", `mcp_servers.goodjob_browser.url=${JSON.stringify(options.browserMcpUrl)}`] : []),
+    "--enable", "standalone_web_search",
+    "-c", "suppress_unstable_features_warning=true",
     "--approve-for-me",
     "exec", "-C", workspace,
     "--sandbox", task.executionMode === "workspace_write" ? "workspace-write" : "read-only",

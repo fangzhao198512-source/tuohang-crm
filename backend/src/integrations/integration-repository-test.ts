@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { Pool } from "mysql2/promise";
+import { integrationMysqlDateToIso, MysqlIntegrationControlRepository } from "./integration-control-repository.js";
 import { MysqlIntegrationRepository } from "./integration-repository.js";
 
 const rows = [
@@ -16,6 +17,8 @@ const rows = [
     last_health_at: null,
     last_error_code: "",
     last_error_message: "",
+    server_info_json: '{"protocol":"official-api/1.0"}',
+    warning_message: "",
     created_at: new Date("2026-08-07T00:00:00.000Z"),
     updated_at: new Date("2026-08-07T00:00:00.000Z"),
     disconnected_at: null
@@ -33,6 +36,8 @@ const rows = [
     last_health_at: null,
     last_error_code: "",
     last_error_message: "",
+    server_info_json: {},
+    warning_message: "",
     created_at: new Date("2026-08-07T00:00:00.000Z"),
     updated_at: new Date("2026-08-07T00:00:00.000Z"),
     disconnected_at: null
@@ -61,11 +66,36 @@ const platform = await repository.listConnections({ type: "platform" });
 assert.deepEqual(platform.map((item) => item.id), ["connection_a", "connection_b"]);
 assert.equal(await repository.getConnection("connection_b", { type: "team", teamId: "team_a" }), null);
 assert.ok(observedQueries.every((query) => !query.sql.includes("SELECT * FROM integration_connections WHERE 1=1") || query.values.length === 2));
+assert.equal(personalA[0]?.serverInfoJson, '{"protocol":"official-api/1.0"}');
+
+const manifestJson = JSON.stringify({
+  schemaVersion: "1.0", stage: "available", driver: "easypost",
+  endpoint: "https://api.easypost.com/v2/", approvedHosts: ["api.easypost.com"],
+  allowedPorts: [443], authentication: "api_token",
+  credentialFields: [{ key: "apiKey", label: "EasyPost API Key", secret: true, minLength: 8, maxLength: 500 }],
+  maxTools: 3
+});
+const catalogPool = {
+  query: async () => [[{
+    id: "icn_system_international-logistics", code: "international-logistics", version: "1.0.0",
+    connector_type: "official_api", trust_level: "system", connector_status: "active", team_id: "",
+    name: "EasyPost 国际物流", description: "官方聚合 API", manifest_json: manifestJson,
+    manifest_hash: "manifest-hash", created_by: "system",
+    created_at: new Date("2026-08-07T00:00:00.000Z"), updated_at: new Date("2026-08-07T00:00:00.000Z")
+  }], []]
+} as unknown as Pool;
+const catalog = await new MysqlIntegrationControlRepository(catalogPool).listCatalog("team_a");
+assert.equal(catalog[0]?.manifestJson, manifestJson);
+assert.equal(
+  integrationMysqlDateToIso(new Date(2026, 8, 8, 16, 34, 45, 123)),
+  "2026-09-08T16:34:45.123Z"
+);
 
 console.log(JSON.stringify({
   ok: true,
   personalScope: personalA.length,
   teamScope: teamA.length,
   platformScopeRequiresExplicitDecision: platform.length,
-  crossTeamConnectionHidden: true
+  crossTeamConnectionHidden: true,
+  mysqlJsonStringsRemainSingleEncoded: true
 }, null, 2));

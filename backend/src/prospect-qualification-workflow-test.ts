@@ -367,6 +367,27 @@ assert.equal(prospectIcpQualificationSchema.safeParse({
   }]
 }).success, false);
 
+assert.equal(prospectIcpQualificationSchema.safeParse({
+  requestId: "official-evidence-without-expiry",
+  dimensionScores: {
+    productApplicationMatch: 30,
+    customerType: 15,
+    marketCountry: 10,
+    companyAuthenticity: 15,
+    purchasingChannelCapability: 15,
+    contactability: 10,
+    freshness: 5
+  },
+  evidence: [{
+    field: "product_match",
+    value: "Official product page confirms industrial blowers",
+    sourceType: "official_website",
+    providerCode: "official_website_manual_review",
+    sourceRef: "https://example.com/products",
+    observedAt: at(-1)
+  }]
+}).success, true, "ICP evidence expiry must remain optional");
+
 {
   const { store, candidate } = await approvedFixture();
   const view = prospectQualificationView(store, candidate);

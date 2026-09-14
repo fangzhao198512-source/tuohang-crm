@@ -63,7 +63,9 @@ function mapConnection(row: ConnectionRow): IntegrationConnection {
     lastHealthLatencyMs: Number(row.last_health_latency_ms || 0),
     lastErrorCode: row.last_error_code,
     lastErrorMessage: row.last_error_message,
-    serverInfoJson: JSON.stringify(row.server_info_json || {}),
+    serverInfoJson: typeof row.server_info_json === "string"
+      ? row.server_info_json
+      : JSON.stringify(row.server_info_json || {}),
     warningMessage: row.warning_message || "",
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),

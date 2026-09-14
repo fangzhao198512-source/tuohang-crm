@@ -41,6 +41,20 @@ assert.throws(() => validateIntegrationControlPlaneConfig({
   INTEGRATION_CREDENTIAL_KEY: "integration-test-key-with-at-least-32-characters",
   INTEGRATION_OAUTH_CALLBACK_BASE_URL: "http://crm.example.test"
 }, true), /HTTPS/u);
+assert.deepEqual(validateIntegrationControlPlaneConfig({
+  NODE_ENV: "production",
+  INTEGRATION_ENABLED: "true",
+  INTEGRATION_WORKER_ENABLED: "true",
+  REDIS_URL: "redis://127.0.0.1:6379/0",
+  INTEGRATION_CREDENTIAL_KEY: "integration-test-key-with-at-least-32-characters",
+  INTEGRATION_OAUTH_CALLBACK_BASE_URL: "http://127.0.0.1:4192",
+  INTEGRATION_OAUTH_SUCCESS_REDIRECT_URL: "http://localhost:4192"
+}, true), {
+  enabled: true,
+  workerEnabled: true,
+  oauthCallbackBaseUrl: "http://127.0.0.1:4192",
+  oauthSuccessRedirectUrl: "http://localhost:4192"
+});
 
 console.log(JSON.stringify({
   ok: true,

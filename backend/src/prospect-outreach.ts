@@ -284,11 +284,34 @@ export async function recordProspectTouchpoint(
     && item.requestId === requestId
   );
   if (replay) {
+    let replayTodo = input.recordMode === "historical"
+      ? undefined
+      : activeFollowUpTodo(store, candidate, replay.channel);
+    if (
+      input.recordMode === "external_send"
+      && replay.direction === "outbound"
+    ) {
+      candidate.lastTouchpointAt = replay.occurredAt;
+      candidate.lastTouchpointChannel = replay.channel;
+      candidate.statusChangedAt = replay.occurredAt;
+      if (candidate.status !== "synced") candidate.status = "contacted";
+      candidate.outreachState = "awaiting_reply";
+      const dueAt = input.nextFollowAt
+        || candidate.nextFollowAt
+        || dueText(new Date(new Date(replay.occurredAt).getTime() + 3 * 86400000));
+      candidate.nextFollowAt = dueAt;
+      replayTodo = ensureProspectFollowUpTodo(store, {
+        candidate,
+        channel: replay.channel,
+        dueAt,
+        priority: "medium",
+        touchpointId: replay.id,
+        reason: "等待回复"
+      }).todo;
+    }
     return {
       touchpoint: replay,
-      todo: input.recordMode === "historical"
-        ? undefined
-        : activeFollowUpTodo(store, candidate, replay.channel),
+      todo: replayTodo,
       replayed: true
     };
   }

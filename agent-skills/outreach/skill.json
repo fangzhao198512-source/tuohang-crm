@@ -1,7 +1,7 @@
 {
   "id": "outreach",
   "name": "开发信与客户触达",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "outreach",
   "description": "基于真实客户资料生成、发送开发信或 Communication 消息并安排后续跟进。",
   "status": "active",

@@ -29,7 +29,8 @@ const registryProviderSchema = z.enum([
   "gleif",
   "companies_house",
   "sec_edgar",
-  "fr_company_search"
+  "fr_company_search",
+  "official_website"
 ]);
 
 export const prospectCompanyQualificationSchema = z.object({
@@ -94,7 +95,7 @@ const icpEvidenceSchema = z.object({
   sourceRef: z.string().trim().min(3).max(1000),
   excerpt: z.string().trim().max(1000).optional().default(""),
   observedAt: isoTime,
-  expiresAt: isoTime.optional().default("")
+  expiresAt: z.union([isoTime, z.literal("")]).optional().default("")
 }).strict();
 
 const icpScoresSchema = z.object({
@@ -109,7 +110,10 @@ const icpScoresSchema = z.object({
 
 export const prospectIcpQualificationSchema = z.object({
   requestId,
-  campaignId: z.string().trim().min(1).max(80).optional().default(""),
+  campaignId: z.union([
+    z.string().trim().min(1).max(80),
+    z.literal("")
+  ]).optional().default(""),
   campaignVersion: z.number().int().positive().optional(),
   dimensionScores: icpScoresSchema,
   evidence: z.array(icpEvidenceSchema).min(1).max(12),
@@ -290,6 +294,10 @@ function normalizeRegistryIdentifier(providerCode: string, raw: string) {
   }
   if (providerCode === "fr_company_search") {
     return /^SIREN:\d{9}$/u.test(value) ? value : "";
+  }
+  if (providerCode === "official_website") {
+    return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/iu.test(value)
+      ? value.toLocaleLowerCase("en-US") : "";
   }
   return "";
 }
@@ -600,6 +608,7 @@ export async function recordProspectCompanyQualification(
     now
   );
   const evidenceIds: string[] = [];
+  const websiteIdentity = input.providerCode === "official_website";
   for (const evidence of [
     { field: "registration_number" as const, value: identifier },
     { field: "operating_status" as const, value: input.operatingStatus },
@@ -611,8 +620,9 @@ export async function recordProspectCompanyQualification(
       evidenceKind: "company_verification",
       field: evidence.field,
       value: evidence.value,
-      sourceType: "authoritative_registry",
-      providerCode: input.providerCode,
+      sourceType: websiteIdentity ? "official_website" : "authoritative_registry",
+      providerCode: websiteIdentity
+        ? "official_website_business_identity" : input.providerCode,
       sourceRef: input.sourceRef,
       authorityCode: input.authorityCode,
       observedAt: input.observedAt,

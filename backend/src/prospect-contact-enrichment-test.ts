@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import {
   contactChannelsFromText,
   createContactEnrichmentAttempt,
+  expireContactEnrichmentAttempt,
+  hasUsableProspectContact,
   mergeProspectContactEvidence,
+  mergeWebsiteProbeCandidateProgress,
   providerContactEvidence,
   recommendProspectContact,
+  refreshContactEnrichmentAttempt,
   sourceRecordContactEvidence
 } from "./prospect-contact-enrichment.js";
 import type { WebsiteOpportunity } from "./types.js";
@@ -31,6 +35,7 @@ assert.deepEqual(contactChannelsFromText(candidate.contactInfo), {
   emails: ["sales@acme.example"],
   phones: ["+14155550123"]
 });
+assert.equal(hasUsableProspectContact(candidate), true);
 
 const sourceContacts = sourceRecordContactEvidence(candidate);
 assert.equal(sourceContacts.length, 1);
@@ -65,6 +70,91 @@ assert.equal(attempt.sources.length, 4);
 assert.equal(attempt.sources.find((item) => item.sourceId === "optional_api")?.outcome, "not_configured");
 assert.equal(attempt.sources.find((item) => item.sourceId === "website_probe")?.status, "queued");
 
+const closedLoopCandidate = {
+  ...candidate,
+  contact: "",
+  contactInfo: "",
+  source: "ai_search",
+  sourceEvidence: [],
+  extractedContacts: []
+};
+const closedLoopAttempt = createContactEnrichmentAttempt({
+  candidate: closedLoopCandidate,
+  runId: "run-contact-closed-loop",
+  providerSources: [],
+  includeWebsite: true,
+  webSearch: {
+    configured: false,
+    message: "未配置支持 Web Search 的模型",
+    suggestion: "配置模型后重试"
+  },
+  runner: {
+    configured: true,
+    message: "等待 Runner"
+  },
+  deadlineMs: 60_000
+});
+assert.equal(closedLoopAttempt.sources.find((item) => item.sourceId === "native_web_search")?.outcome, "not_configured");
+assert.equal(closedLoopAttempt.sources.find((item) => item.sourceId === "native_web_search")?.suggestion, "配置模型后重试");
+closedLoopAttempt.deadlineAt = new Date(Date.now() - 1_000).toISOString();
+assert.equal(expireContactEnrichmentAttempt(closedLoopCandidate, closedLoopAttempt), true);
+assert.equal(closedLoopAttempt.status, "failed");
+assert.equal(closedLoopCandidate.status, "excluded", "无联系方式的自动候选必须在补全结束后排除");
+assert.match(closedLoopCandidate.excludedReason || "", /未找到可用联系方式/u);
+assert.equal(closedLoopAttempt.sources.find((item) => item.sourceId === "website_probe")?.outcome, "timed_out");
+assert.match(closedLoopAttempt.sources.find((item) => item.sourceId === "codex_runner")?.suggestion || "", /Runner/u);
+
+const runnerSafeCandidate = structuredClone(closedLoopCandidate);
+runnerSafeCandidate.contactEnrichmentAttempts = [structuredClone(closedLoopAttempt)];
+runnerSafeCandidate.contactEnrichmentAttempts[0]!.sources.find((item) =>
+  item.sourceId === "codex_runner"
+)!.taskId = "runner-task-current";
+runnerSafeCandidate.websiteProbeAttempts = [{
+  id: "probe-current",
+  candidateId: runnerSafeCandidate.id,
+  teamId: runnerSafeCandidate.teamId,
+  ownerId: runnerSafeCandidate.ownerId,
+  domain: "acme.example",
+  sourceUrl: "https://acme.example/",
+  purpose: "company_evidence_enrichment",
+  accessMode: "controlled_probe",
+  policyVersion: "test",
+  status: "running",
+  outcome: "pending",
+  robotsDecision: "allowed",
+  httpStatus: 0,
+  responseBytes: 0,
+  redirected: false,
+  evidence: null,
+  events: [],
+  failureCode: "",
+  failureMessage: "",
+  startedAt: now,
+  completedAt: "",
+  createdAt: now
+}];
+const staleWebsiteCandidate = structuredClone(runnerSafeCandidate);
+staleWebsiteCandidate.contactEnrichmentAttempts![0]!.sources.find((item) =>
+  item.sourceId === "codex_runner"
+)!.taskId = "";
+staleWebsiteCandidate.websiteProbeAttempts![0]!.events.push({
+  id: "probe-event-completed",
+  sequence: 1,
+  stage: "completed",
+  status: "completed",
+  message: "官网验证完成",
+  metrics: {},
+  createdAt: now
+});
+staleWebsiteCandidate.websiteProbeAttempts![0]!.status = "completed";
+mergeWebsiteProbeCandidateProgress(runnerSafeCandidate, staleWebsiteCandidate);
+assert.equal(
+  runnerSafeCandidate.contactEnrichmentAttempts[0]!.sources.find((item) => item.sourceId === "codex_runner")?.taskId,
+  "runner-task-current",
+  "官网异步进度不得覆盖 Runner 最新任务状态"
+);
+assert.equal(runnerSafeCandidate.websiteProbeAttempts[0]!.status, "completed");
+
 const aiCandidate = {
   ...candidate,
   source: "ai_search",
@@ -76,5 +166,43 @@ assert.equal(
   0,
   "AI 辅助结果不得直接成为联系人事实"
 );
+assert.equal(hasUsableProspectContact(aiCandidate), false, "无权威来源的 AI 联系方式不得入池");
+
+const browserEvidenceCandidate: WebsiteOpportunity = {
+  ...aiCandidate,
+  sourceEvidence: [{
+    providerId: "ai_search",
+    providerRecordId: "browser-contact-evidence",
+    officialWebsite: candidate.website,
+    sourceUrl: `${candidate.website}/contact`,
+    recordType: "contact_evidence",
+    fetchedAt: now,
+    payloadHash: "browser-contact-evidence-hash",
+    evidenceSummary: "浏览器已访问企业公开页面并记录页面展示的联系方式",
+    matchedFields: ["company", "officialWebsite", "contactInfo"],
+    adapterVersion: "local-codex-search-v4",
+    catalogPolicyVersion: "1.0",
+    sourceLevel: "assisted_discovery",
+    fieldAuthority: { contactInfo: "discovery" },
+    retentionPolicyRef: "test-retention-policy"
+  }]
+};
+assert.equal(
+  hasUsableProspectContact(browserEvidenceCandidate),
+  true,
+  "浏览器从公开 HTTPS 页面记录的联系方式应允许进入人工核验清单"
+);
+
+const recoveredCandidate = structuredClone(closedLoopCandidate);
+recoveredCandidate.extractedContacts = providerContacts;
+const recoveredAttempt = recoveredCandidate.contactEnrichmentAttempts![0]!;
+recoveredAttempt.sources.forEach((source) => {
+  source.status = "completed";
+  source.outcome = "contact_found";
+});
+refreshContactEnrichmentAttempt(recoveredCandidate, recoveredAttempt);
+assert.equal(hasUsableProspectContact(recoveredCandidate), true);
+assert.equal(recoveredCandidate.status, "preview", "后续找到联系方式时应恢复系统自动排除的候选");
+assert.equal(recoveredCandidate.excludedReason, "");
 
 console.log("prospect contact enrichment tests passed");

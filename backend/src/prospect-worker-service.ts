@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { createAiSearchProvider } from "./ai-search-provider.js";
-import { callAiModelWithWebSearch } from "./ai-model-runtime.js";
+import { createLocalCodexSearchProvider } from "./local-codex-ai.js";
+import { aiModelCanRun, callAiModelWithWebSearch } from "./ai-model-runtime.js";
+import { aiWebSearchPolicy } from "./ai-web-search-policy.js";
+import { resolveReadyAiSearchConfig } from "./ai-search-runtime-resolution.js";
 import { getProvider } from "./lead-providers.js";
 import { aiWebsiteCitationsToProviderRecords } from "./prospect-ai-website-discovery.js";
 import { BullMqProspectQueueBackend } from "./prospect-bullmq-backend.js";
@@ -10,8 +13,12 @@ import {
   ProspectQueueCoordinator,
   type ProspectQueueCoordinatorStatus
 } from "./prospect-queue-coordinator.js";
-import { ProspectWorker } from "./prospect-worker.js";
+import {
+  ProspectWorker,
+  type ProspectContactEnrichmentTarget
+} from "./prospect-worker.js";
 import type { CrmStore } from "./store.js";
+import type { SessionUser } from "./types.js";
 import {
   createProviderExecutionContext,
   executeProviderSearch
@@ -24,6 +31,9 @@ export interface ProspectWorkerServiceOptions {
   store: CrmStore;
   redisUrl?: string;
   queueRequired?: boolean;
+  onContactEnrichmentCandidates?: (
+    targets: ProspectContactEnrichmentTarget[]
+  ) => Promise<number> | number;
 }
 
 export interface ProspectWorkerServiceStatus {
@@ -70,21 +80,24 @@ export class ProspectWorkerService {
         store: this.store,
         resolveProvider: (request) => {
           if (request.providerCode !== "ai_search") return undefined;
-          const config = this.store.aiModelConfigs
-            .filter((item) =>
-              item.teamId === request.teamId
-              && item.ownerId === request.ownerId
-              && item.enabled
-              && item.useLeadFinder
-              && Boolean(item.apiKey)
-            )
-            .sort((left, right) =>
-              new Date(right.updatedAt).getTime()
-              - new Date(left.updatedAt).getTime()
-            )[0];
+          const config = resolveReadyAiSearchConfig(
+            this.store,
+            request.teamId,
+            request.ownerId
+          );
+          const storedUser = this.store.users.find((item) =>
+            item.id === request.ownerId
+            && item.teamId === request.teamId
+            && item.status === "active"
+          );
+          const actor = storedUser
+            ? { ...storedUser, authVersion: storedUser.authVersion || 0 } as SessionUser
+            : null;
           return config
             ? {
-                provider: createAiSearchProvider(config),
+                provider: config.localRunnerFallback && actor
+                  ? createLocalCodexSearchProvider(config, actor)
+                  : createAiSearchProvider(config),
                 credential: {
                   apiKey: config.apiKey,
                   baseUrl: config.baseUrl
@@ -103,6 +116,9 @@ export class ProspectWorkerService {
         || process.env.ORGANIZATION_IDENTITY_MASTER_SECRET,
       pollMs: Number(process.env.PROSPECT_WORKER_POLL_MS || 1_000),
       concurrency: Number(process.env.PROSPECT_WORKER_CONCURRENCY || 3),
+      deadlineMs: Number(
+        process.env.PROSPECT_EXECUTION_DEADLINE_MS || 5 * 60_000
+      ),
       websiteDiscoverySearch: async ({ candidate, runId, query }) => {
         let lastFailure: unknown;
         let lastFailedProvider = "";
@@ -112,13 +128,31 @@ export class ProspectWorkerService {
             && item.ownerId === candidate.ownerId
             && item.enabled
             && item.useLeadFinder
-            && item.protocol === "openai-compatible"
-            && Boolean(item.apiKey)
+            && (item.provider === "local-codex"
+              ? Boolean(item.localRunnerFallback && item.webSearchStatus === "passed")
+              : item.protocol === "openai-compatible"
+                && Boolean(item.apiKey)
+                && !item.localRunnerFallback
+                && aiWebSearchPolicy(item).ready)
           )
           .sort((left, right) =>
             new Date(right.updatedAt).getTime()
             - new Date(left.updatedAt).getTime()
           )[0];
+        const configuredAi = this.store.aiModelConfigs
+          .filter((item) =>
+            item.teamId === candidate.teamId
+            && item.ownerId === candidate.ownerId
+            && aiModelCanRun(item)
+            && item.useLeadFinder
+          )
+          .sort((left, right) =>
+            new Date(right.updatedAt).getTime()
+            - new Date(left.updatedAt).getTime()
+          )[0];
+        const aiWebSearchBlockReason = configuredAi && !aiWebSearchPolicy(configuredAi).ready
+          ? aiWebSearchPolicy(configuredAi).message
+          : "";
         if (aiConfig
           && (nativeWebSearchCooldowns.get(aiConfig.id) || 0) <= Date.now()) {
           try {
@@ -265,9 +299,13 @@ export class ProspectWorkerService {
           providerId: "wikidata",
           records: [],
           errorCode: "WEBSITE_SEARCH_PROVIDER_UNAVAILABLE",
-          errorMessage: "OpenAI 联网与免费 Wikidata 均未取得官网；可配置 Brave Search、Serper、SerpApi 或 Google Places 扩大覆盖"
+          errorMessage: aiWebSearchBlockReason
+            ? `${aiWebSearchBlockReason} 可配置 Brave Search、Serper、SerpApi 或 Google Places 继续补查。`
+            : "OpenAI 联网与免费 Wikidata 均未取得官网；可配置 Brave Search、Serper、SerpApi 或 Google Places 扩大覆盖"
         };
       },
+      onContactEnrichmentCandidates:
+        options.onContactEnrichmentCandidates,
       onStateChanged: () => this.coordinator?.synchronize()
     });
   }

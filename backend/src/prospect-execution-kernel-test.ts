@@ -2107,6 +2107,14 @@ try {
       }
     );
   assert.equal(terminalFailureResponse.kind, "response_received");
+  const terminalFailureCheckpoint =
+    store.prospectExecutionCheckpoints.find((item) =>
+      item.runId === terminalFailurePrepared.ledger.runId
+    )!;
+  // Simulate a resumed source whose current request was prepared from a
+  // persisted cursor. A terminal failure must retire that cursor.
+  terminalFailureCheckpoint.encryptedCursor = "encrypted-test-cursor";
+  terminalFailureCheckpoint.cursorHash = "0".repeat(64);
   const terminalFailureSettlement =
     await terminalFailureKernel.settlePersistedProviderResponse({
       teamId: terminalFailurePrepared.ledger.teamId,
@@ -2119,6 +2127,12 @@ try {
   assert.equal(terminalFailureSettlement.kind, "failure");
   assert.equal(terminalFailureSettlement.retryScheduled, false);
   assert.equal(terminalFailureRun.status, "failed");
+  assert.equal(terminalFailureCheckpoint.encryptedCursor, "");
+  assert.equal(terminalFailureCheckpoint.cursorHash, "");
+  assert.equal(
+    terminalFailureCheckpoint.completionReason,
+    "NON_RETRYABLE_FAILURE"
+  );
   assert.equal(
     terminalFailureSettlement.accountingEvidence.provenance,
     "estimated"

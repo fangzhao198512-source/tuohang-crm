@@ -754,6 +754,17 @@ function computeCompanyVerification(
     item.field === "official_domain"
     && item.sourceType === "official_website"
   );
+  const websiteIdentity = evidence.filter((item) =>
+    item.sourceType === "official_website"
+    && item.providerCode === "official_website_business_identity"
+  );
+  const hasVerifiedWebsiteIdentity = hasOfficialDomain
+    && websiteIdentity.some((item) => item.field === "registration_number")
+    && websiteIdentity.some((item) =>
+      item.field === "operating_status"
+      && ACTIVE_VALUES.has(item.normalizedValue)
+    )
+    && websiteIdentity.some((item) => item.field === "jurisdiction");
   const independentSources = new Set(evidence.map((item) =>
     `${item.providerCode}\u0000${item.sourceRef}`
   ));
@@ -776,6 +787,9 @@ function computeCompanyVerification(
   } else if (hasInactive) {
     status = "verified_inactive";
     reasonCodes.push("AUTHORITATIVE_INACTIVE_STATUS");
+  } else if (hasVerifiedWebsiteIdentity) {
+    status = "verified_active";
+    reasonCodes.push("OFFICIAL_WEBSITE_COMPANY_EMAIL_BUSINESS_VERIFIED");
   } else if (hasActive && hasStrongIdentifier) {
     status = "verified_active";
     reasonCodes.push("AUTHORITATIVE_ACTIVE_WITH_STRONG_IDENTIFIER");

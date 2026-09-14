@@ -1,7 +1,7 @@
 {
   "id": "customer-lifecycle",
   "name": "客户与商机闭环",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "crm",
   "description": "覆盖线索、客户、跟进、待办和商机的查询、创建与推进。",
   "status": "active",

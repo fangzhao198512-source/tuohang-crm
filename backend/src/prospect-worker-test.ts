@@ -481,6 +481,13 @@ const organizationIdentitySecret =
   "worker-stage-identity-secret-at-least-32-characters";
 const prospectCoverageSecret =
   "worker-stage-coverage-secret-at-least-32-characters";
+const contactEnrichmentTargets: Array<{
+  teamId: string;
+  ownerId: string;
+  runId: string;
+  candidateId: string;
+}> = [];
+const scheduledContactCandidateIds = new Set<string>();
 const worker = new ProspectWorker({
   store,
   dispatcher,
@@ -490,7 +497,17 @@ const worker = new ProspectWorker({
   prospectCoverageSecret,
   workerId: "worker-stage-test",
   pollMs: 5_000,
-  concurrency: 3
+  concurrency: 3,
+  onContactEnrichmentCandidates(targets) {
+    const fresh = targets.filter((item) =>
+      !scheduledContactCandidateIds.has(item.candidateId)
+    );
+    fresh.forEach((item) => {
+      scheduledContactCandidateIds.add(item.candidateId);
+      contactEnrichmentTargets.push(item);
+    });
+    return fresh.length;
+  }
 });
 
 try {
@@ -516,7 +533,7 @@ try {
     && item.providerCode === aiSearchCode
   );
   assert.equal(missingAiAttempt?.errorCode, "PROVIDER_CONNECTION_INVALID");
-  assert.match(missingAiAttempt?.errorMessage || "", /API Key.*自动获客/u);
+  assert.match(missingAiAttempt?.errorMessage || "", /Runner.*自动获客/u);
   assert.ok(
     executionMutationCount > 0,
     "execution kernel should prefer the prospect execution transaction path"
@@ -595,6 +612,22 @@ try {
     )
   );
   assert.equal(generated.length, 2);
+  assert.ok(
+    contactEnrichmentTargets.some((item) =>
+      item.runId === teamARun.id
+      && item.teamId === ownerA.teamId
+      && item.ownerId === ownerA.id
+    ),
+    "formal run candidates should be handed to full contact enrichment"
+  );
+  assert.ok(
+    contactEnrichmentTargets.some((item) =>
+      item.runId === teamBRun.id
+      && item.teamId === ownerB.teamId
+      && item.ownerId === ownerB.id
+    ),
+    "contact enrichment handoff must preserve tenant ownership"
+  );
   assert.equal(
     generated.filter((item) =>
       item.teamId === ownerA.teamId && item.ownerId === ownerA.id

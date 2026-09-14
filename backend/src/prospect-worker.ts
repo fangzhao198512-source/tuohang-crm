@@ -31,7 +31,17 @@ export interface ProspectWorkerOptions {
   deadlineMs?: number;
   concurrency?: number;
   websiteDiscoverySearch?: ProspectWebsiteDiscoverySearch;
+  onContactEnrichmentCandidates?: (
+    targets: ProspectContactEnrichmentTarget[]
+  ) => Promise<number> | number;
   onStateChanged?: () => Promise<void> | void;
+}
+
+export interface ProspectContactEnrichmentTarget {
+  teamId: string;
+  ownerId: string;
+  runId: string;
+  candidateId: string;
 }
 
 function positiveInteger(value: unknown, fallback: number) {
@@ -73,6 +83,9 @@ export class ProspectWorker {
   private readonly contactEnrichmentScanMs: number;
   private readonly onStateChanged?: () => Promise<void> | void;
   private readonly websiteDiscoverySearch?: ProspectWebsiteDiscoverySearch;
+  private readonly onContactEnrichmentCandidates?: (
+    targets: ProspectContactEnrichmentTarget[]
+  ) => Promise<number> | number;
   private running = false;
   private loopPromises: Promise<void>[] = [];
   private readonly sleepers = new Set<() => void>();
@@ -101,6 +114,8 @@ export class ProspectWorker {
     this.heartbeatMs = Math.max(500, Math.trunc(leaseMs / 3));
     this.onStateChanged = options.onStateChanged;
     this.websiteDiscoverySearch = options.websiteDiscoverySearch;
+    this.onContactEnrichmentCandidates =
+      options.onContactEnrichmentCandidates;
     this.kernel = new ProspectExecutionKernel({
       store: options.store,
       workerId: options.workerId?.trim()
@@ -337,10 +352,16 @@ export class ProspectWorker {
       && "code" in error
       ? String((error as { code?: unknown }).code || "UNCLASSIFIED")
       : "UNCLASSIFIED";
+    const message = error instanceof Error
+      ? error.message.slice(0, 1_000)
+      : typeof error === "string"
+        ? error.slice(0, 1_000)
+        : "";
     console.error("[prospect-worker]", {
       event,
       ...ids,
-      code
+      code,
+      ...(message ? { message } : {})
     });
   }
 
@@ -448,6 +469,36 @@ export class ProspectWorker {
   private async queueMissingContactEnrichment(
     filter: ProspectCandidatePipelineFilter
   ) {
+    if (this.onContactEnrichmentCandidates) {
+      const targets: ProspectContactEnrichmentTarget[] = [];
+      const seen = new Set<string>();
+      for (const state of [...(this.store.prospectCandidateProcessingStates || [])]
+        .filter((item) =>
+          item.status === "completed"
+          && Boolean(item.candidateId)
+          && (!filter.runId || item.runId === filter.runId)
+          && (!filter.teamId || item.teamId === filter.teamId)
+          && (!filter.ownerId || item.ownerId === filter.ownerId)
+        )
+        .sort((left, right) => right.processedAt.localeCompare(left.processedAt))) {
+        const key = `${state.teamId}:${state.ownerId}:${state.candidateId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        targets.push({
+          teamId: state.teamId,
+          ownerId: state.ownerId,
+          runId: state.runId,
+          candidateId: state.candidateId!
+        });
+      }
+      if (!targets.length) return 0;
+      const scheduled = Number(
+        await this.onContactEnrichmentCandidates(targets)
+      );
+      return Number.isFinite(scheduled) && scheduled > 0
+        ? Math.trunc(scheduled)
+        : 0;
+    }
     if (process.env.WEBSITE_PROBE_AUTO_ENRICH === "false") return 0;
     const limit = Math.max(1, Math.min(30, positiveInteger(
       process.env.WEBSITE_PROBE_AUTO_MAX_PER_CYCLE,

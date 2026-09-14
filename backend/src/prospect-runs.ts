@@ -6,7 +6,7 @@ import {
   timingSafeEqual
 } from "node:crypto";
 import { z } from "zod";
-import { AI_SEARCH_ADAPTER_VERSION } from "./ai-search-provider.js";
+import { resolveAiSearchAdapterVersion } from "./ai-search-runtime-resolution.js";
 import { getProvider } from "./lead-providers.js";
 import { PROVIDER_CONTRACT_VERSION } from "./provider-contract.js";
 import { isActiveProspectRun } from "./prospect-run-guards.js";
@@ -24,6 +24,7 @@ import {
 } from "./prospect-strategies.js";
 import { validateProspectSearchQueryPlan } from "./prospect-search-planner.js";
 import { prospectCandidateQualificationCounts } from "./prospect-scorecard.js";
+import { canonicalJsonStringify } from "./canonical-json.js";
 import { canSeeOwner, hasIamScope, isPlatformIdentity } from "./auth.js";
 import type { CrmStore, PersistedStoreMutation } from "./store.js";
 import type {
@@ -170,7 +171,7 @@ function configuredSecret(
 
 function stableHash(value: unknown) {
   return createHash("sha256")
-    .update(JSON.stringify(value))
+    .update(canonicalJsonStringify(value))
     .digest("hex");
 }
 
@@ -411,7 +412,11 @@ function providerSnapshot(
       resultLimit: plan.resultLimit,
       budgetLimit: plan.budgetLimit,
       currency: plan.currency,
-      adapterVersion: provider?.adapterVersion || AI_SEARCH_ADAPTER_VERSION,
+      adapterVersion: provider?.adapterVersion || resolveAiSearchAdapterVersion(
+        store,
+        strategy.teamId,
+        strategy.ownerId
+      ),
       contractVersion: provider?.contractVersion || PROVIDER_CONTRACT_VERSION,
       catalogVersion: catalog.version,
       capabilities: [...catalog.capabilities].sort(),

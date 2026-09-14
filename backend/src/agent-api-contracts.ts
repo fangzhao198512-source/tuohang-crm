@@ -268,10 +268,14 @@ define("POST /api/internal-messages/{id}/read", emptySchema, "将本人收到的
 define("PUT /api/company-profile", objectSchema([], { companyName: string({ maxLength: 200 }), website: string({ maxLength: 300 }), productSummary: string({ maxLength: 2000 }), address: string({ maxLength: 1000 }), phone: string({ maxLength: 100 }), email: string({ maxLength: 180 }) }), "维护团队公司资料，仅管理员可执行。");
 define("PUT /api/system-settings", objectSchema(["requireDocumentExcelApproval"], { requireDocumentExcelApproval: boolean() }), "维护当前团队的系统设置，仅具备系统设置权限的管理员可执行。");
 define("POST /api/ai-background-research", objectSchema(["entityType", "entityId"], { entityType: oneOf("lead", "customer"), entityId: string({ minLength: 1, maxLength: 120 }) }), "执行客户或线索背调，可能访问外部来源，必须确认目标对象。");
-define("POST /api/development-email/draft", objectSchema(["entityType", "entityId"], { entityType: oneOf("lead", "customer"), entityId: string({ minLength: 1, maxLength: 120 }), tone: oneOf("professional", "concise", "warm"), scenario: oneOf("first_touch", "daily_contact", "holiday_greeting", "new_product", "custom_goal"), goal: string({ maxLength: 1000 }), requireAi: boolean() }), "按场景加载基础模板或由用户明确要求 AI 生成开发信草稿，不发送。");
+define("POST /api/development-email/draft", objectSchema(["entityType", "entityId"], { entityType: oneOf("lead", "customer"), entityId: string({ minLength: 1, maxLength: 120 }), tone: oneOf("professional", "concise", "warm"), scenario: oneOf("first_touch", "daily_contact", "holiday_greeting", "new_product", "custom_goal"), goal: string({ maxLength: 1000 }), productIds: array(string({ minLength: 1, maxLength: 64 }), { maxItems: 10 }), requireAi: boolean() }), "按场景和选中的真实产品/厂家资料加载模板或由用户明确要求 AI 生成开发信草稿，不发送。");
+define("POST /api/prospect-list/{id}/development-email/draft", objectSchema(["productIds"], { productIds: array(string({ minLength: 1, maxLength: 64 }), { minItems: 1, maxItems: 10 }), tone: oneOf("professional", "concise", "warm"), goal: string({ maxLength: 1000 }), requireAi: boolean() }), "按已入候选池客户与选中的真实产品/厂家事实生成 AI 开发信草稿，不发送。");
 define("POST /api/development-email/send", objectSchema(["entityType", "entityId", "to", "subject", "body"], { entityType: oneOf("lead", "customer"), entityId: string({ minLength: 1, maxLength: 120 }), to: string({ format: "email" }), subject: string({ minLength: 1, maxLength: 160 }), body: string({ minLength: 10, maxLength: 6000 }), nextFollowAt: string({ maxLength: 100 }) }), "真实发送开发信；收件人、主题、正文必须冻结并确认。");
 
-defineMany(["POST /api/agent/outreach-sequences/{id}/{action}", "POST /api/agent/customer-maintenance/{id}/{action}"], emptySchema, "执行 Agent 业务对象的状态动作；路径 action 必须来自接口目录允许值。");
+define("POST /api/agent/sales-training", objectSchema(["sourceUserId"], { sourceUserId: string({ minLength: 1, maxLength: 100 }), periodDays: integer({ minimum: 7, maximum: 365 }) }), "创建业务员训练任务；只能选择服务端允许的团队成员。");
+define("PATCH /api/agent/sales-training/{id}/samples/{sampleId}", objectSchema([], { label: oneOf("positive", "negative", "neutral"), included: boolean(), managerNote: string({ maxLength: 500 }) }), "人工标注训练样本，作为后续训练证据。");
+define("POST /api/agent/sales-distillation", objectSchema(["sourceUserId"], { sourceUserId: string({ minLength: 1, maxLength: 100 }), periodDays: integer({ minimum: 7, maximum: 365 }) }), "创建业务打法蒸馏任务。");
+defineMany(["POST /api/agent/outreach-sequences/{id}/{action}", "POST /api/agent/customer-maintenance/{id}/{action}", "POST /api/agent/sales-training/{id}/{action}", "POST /api/agent/sales-distillation/{id}/publish", "POST /api/agent/sales-distillation/{id}/activate", "POST /api/agent/sales-distillation/activations/{id}/pause"], emptySchema, "执行 Agent 业务对象的状态动作；路径 action 必须来自接口目录允许值。");
 define("POST /api/agent/memories", objectSchema(["type", "scope", "title", "content"], memoryFields), "创建待审核业务记忆；团队、公司或客户范围仍受当前角色和对象权限限制。");
 define("PATCH /api/agent/memories/{id}", objectSchema([], { title: memoryFields.title, content: memoryFields.content, expiresAt: memoryFields.expiresAt }), "修改当前账号有权管理的业务记忆。");
 defineMany(["DELETE /api/agent/memories/{id}", "POST /api/agent/memories/{id}/activate", "POST /api/agent/memories/{id}/archive"], emptySchema, "管理业务记忆状态；删除需要明确确认。");
@@ -302,8 +306,13 @@ const prospectContactFields: Record<string, JsonSchema> = {
 };
 define("POST /api/prospect-list/{id}/send-development-email", objectSchema(["to", "subject", "body"], { to: string({ format: "email" }), subject: string({ minLength: 1, maxLength: 160 }), body: string({ minLength: 10, maxLength: 3000 }), requestId: string({ minLength: 1, maxLength: 120 }) }), "真实向已核验可联系候选发送开发信；冻结收件人、主题、正文和幂等 requestId 后确认。");
 define("POST /api/prospect-list/{id}/touchpoints", objectSchema(["recordMode", "channel", "requestId"], { ...prospectContactFields, recordMode: oneOf("historical") }), "只补录已经发生的候选客户历史触达事实；不发送、不推进状态、不创建待办。");
-define("POST /api/prospect-list/{id}/website-probe", emptySchema, "对已持久化候选的规范官网执行默认关闭的受控低频验证；不接受任意 URL，不提取个人联系方式。");
-defineMany(["GET /api/prospect-list/website-probe/capability", "GET /api/prospect-list/{id}/website-probe/{attemptId}"], emptySchema, "读取官网低频验证能力或持久化任务详情；可回填官网首页同域公开业务邮箱，不可达结果不改变企业或 ICP 评分。");
+define("POST /api/prospect-list/{id}/website-probe", emptySchema, "对已持久化候选的规范官网执行公开资料核验；不接受任意 URL，不处理个人联系方式。");
+defineMany(["GET /api/prospect-list/website-probe/capability", "GET /api/prospect-list/{id}/website-probe/{attemptId}"], emptySchema, "读取官网公开资料核验能力或持久化任务详情；可回填官网公开业务邮箱，未取得结果时不改变企业或 ICP 评分。");
+define("POST /api/prospect-list/{id}/official-website-identity", objectSchema(["requestId", "email", "humanConfirmed"], {
+  requestId: string({ minLength: 8, maxLength: 120 }),
+  email: string({ format: "email", maxLength: 255 }),
+  humanConfirmed: { type: "boolean", enum: [true] }
+}), "使用候选官网已核验的公开业务邮箱建立企业强身份与来源血缘；仅在用户人工确认邮箱后执行，不发送外部消息。");
 define("POST /api/prospect-list/{id}/identity-bootstrap", objectSchema([
   "providerId", "registrationNumber", "requestId"
 ], {
@@ -389,6 +398,17 @@ const documentDefaultFields: Record<string, JsonSchema> = {
 };
 define("DELETE /api/trade-document-imports/{id}", emptySchema, "删除尚未生成正式单据的导入分析及其源文件，需要明确确认。");
 define("POST /api/trade-document-imports/analyze", emptySchema, "分析用户已明确上传的单据二进制文件；文件名、类型和内容由上传流程提供，Agent 不得伪造文件。");
+define("POST /api/trade-document-imports/analyze-ocr", objectSchema(["image", "mime"], {
+  image: string({ minLength: 1, maxLength: 12000000, pattern: "^data:image/(?:png|jpeg|webp);base64," }),
+  mime: oneOf("image/png", "image/jpeg", "image/webp"),
+  fileName: string({ maxLength: 255 })
+}), "识别用户明确上传的单据图片；图片载荷必须冻结确认，识别结果仍需人工复核。");
+define("POST /api/trade-document-imports/{id}/recognition-template", objectSchema(["name", "document"], {
+  name: string({ minLength: 1, maxLength: 120 }),
+  familyId: string({ maxLength: 64 }),
+  document: objectSchema(["title", "number", "issueDate", "seller", "items"], documentFields)
+}), "从已审核的单据识别结果建立或更新团队识别模板；必须确认模板名称和完整纠正字段。");
+defineMany(["POST /api/trade-document-recognition-templates/{id}/archive", "POST /api/trade-document-recognition-templates/{id}/restore"], emptySchema, "归档或恢复当前团队有权管理的单据识别模板。");
 define("POST /api/trade-document-imports/{id}/confirm", objectSchema(["document"], { document: objectSchema(["title", "number", "issueDate", "seller", "items"], documentFields) }), "将已审核的导入分析生成为单据草稿，必须完整确认识别字段和商品明细。");
 define("PUT /api/document-defaults", objectSchema([], documentDefaultFields), "维护当前团队的单据默认资料，仅管理员可执行。");
 define("POST /api/document-assets/letterheads", objectSchema(["name", "companyName"], {
@@ -411,6 +431,8 @@ define("POST /api/document-assets/upload", objectSchema(["image", "mime", "kind"
 define("POST /api/trade-documents", objectSchema(["title", "number", "issueDate", "seller", "items"], documentFields), "创建 PI/CI 单据；客户、商机、商品和贸易条款必须来自真实业务数据。");
 define("POST /api/trade-documents/{id}/convert", objectSchema(["targetType"], { targetType: oneOf("PI", "CI", "CUSTOMS", "PL", "CONTRACT", "QUOTATION", "COO", "SHIPPING") }), "从当前可见单据生成其它类型的独立草稿；源单据不会被覆盖，响应 document.id 是完成证据。");
 define("PATCH /api/trade-documents/{id}", objectSchema(["title", "number", "issueDate", "seller", "items"], documentFields), "完整更新未审批单据；已审批或导出单据必须创建新版本。");
+define("PATCH /api/trade-documents/{id}/excel-options", objectSchema([], { letterheadId: string({ maxLength: 64 }), stampId: string({ maxLength: 64 }), signatureId: string({ maxLength: 64 }), includeProductImages: boolean() }), "修改未审批单据的 Excel 抬头、印章、签名和商品图片选项。");
+defineMany(["POST /api/trade-documents/{id}/export-xlsx", "POST /api/trade-documents/{id}/preview-xlsx"], objectSchema(["templateId"], { templateId: string({ minLength: 1, maxLength: 120 }) }), "使用用户选定的有效模板预览或导出高级 Excel；服务端复核单据归属、模板类型和审批设置。");
 defineMany(["POST /api/trade-documents/{id}/revision", "POST /api/trade-documents/{id}/export"], emptySchema, "创建单据新版本或导出已审批单据。");
 defineMany(["POST /api/trade-documents/{id}/submit-approval", "POST /api/trade-documents/{id}/approve"], objectSchema([], { note: string() }), "提交或批准贸易单据，可记录审批说明。");
 define("POST /api/trade-documents/{id}/reject", objectSchema(["note"], { note: string({ minLength: 1 }) }), "驳回单据必须填写原因。");
@@ -431,6 +453,28 @@ define("POST /api/prospect-list/{id}/contact-enrichment", objectSchema([], { for
 define("POST /api/prospect-list/{id}/identity-bootstrap/discover", objectSchema(["providerId"], { providerId: oneOf("gleif", "companies_house", "sec_edgar", "fr_company_search") }), "使用已启用的企业登记数据源查找候选客户注册号，不访问未授权来源。");
 define("PATCH /api/prospect-list/{id}/details", objectSchema(["company", "website"], { company: string({ minLength: 1, maxLength: 200 }), business: string({ maxLength: 255 }), country: string({ maxLength: 80 }), website: string({ minLength: 3, maxLength: 255 }), contact: string({ maxLength: 120 }), contactInfo: string({ maxLength: 255 }), description: string({ maxLength: 1000 }) }), "更新未入库候选详情，信息必须有来源依据。");
 define("PATCH /api/prospect-list/batch", objectSchema(["ids", "action"], { ids: array(string({ minLength: 1 }), { minItems: 1, maxItems: 100 }), action: oneOf("mark-contactable", "exclude", "restore", "assign"), ownerId: string({ minLength: 1 }), reason: string({ maxLength: 255 }), requestId: string({ minLength: 1, maxLength: 120 }), effectiveAt: string({ format: "date-time" }) }), "批量处理候选客户；分配涉及人员目录且只允许主管或管理员执行。");
+define("POST /api/leadgen-catalog/products", objectSchema([
+  "revision", "company_name", "display_name", "brand", "website", "description", "keywords",
+  "target_roles", "crm_product_ids", "max_new_reach_per_cycle", "status", "handoff_to", "primary_contact_note"
+], {
+  product_id: string({ pattern: "^[a-zA-Z0-9_-]{1,80}$" }),
+  revision: string({ minLength: 1, maxLength: 128 }),
+  company_name: string({ maxLength: 2000 }),
+  display_name: string({ maxLength: 2000 }),
+  brand: string({ maxLength: 2000 }),
+  website: string({ maxLength: 2000 }),
+  description: string({ maxLength: 2000 }),
+  keywords: array(string({ maxLength: 2000 }), { maxItems: 40 }),
+  target_roles: array(string({ maxLength: 2000 }), { maxItems: 20 }),
+  crm_product_ids: array(string({ maxLength: 100 }), { maxItems: 50 }),
+  max_new_reach_per_cycle: integer({ minimum: 1, maximum: 5 }),
+  status: oneOf("draft", "active", "paused"),
+  handoff_to: string({ maxLength: 2000 }),
+  primary_contact_note: string({ maxLength: 2000 })
+}), "新建或更新本机获客产品目录；必须基于回读的 revision 防止覆盖，active 仅表示加入轮转，不代表已执行或已发送。");
+define("POST /api/leadgen-catalog/products/{id}/materials/{key}/unbind", objectSchema(["revision"], {
+  revision: string({ minLength: 1, maxLength: 128 })
+}), "解除获客产品与资料的绑定；原文件与 YAML 备份保留供恢复，写入后必须回读新 revision。");
 
 const qualificationRequestId = string({ minLength: 8, maxLength: 120 });
 const qualificationEvidenceSource = oneOf("official_website", "licensed_data", "public_directory", "crm_manual");
@@ -626,7 +670,7 @@ defineMany([
   "POST /api/prospect-runs/{id}/import-pending",
   "POST /api/prospect-super-search/{id}/import-pending"
 ], hitIdsSchema, "只处理用户明确选择的待清洗原始命中；hitIds 必须属于当前账号可见的已结束任务，继续执行字段校验、身份归一和覆盖分流，不自动生成正式线索。");
-define("POST /api/tools/website-scrape/preview", objectSchema(["urls"], { urls: array(string({ minLength: 3 }), { minItems: 1, maxItems: 12 }), useAi: boolean() }), "登记官网链接并生成候选预览；当前实现不会抓取企业网页。");
+define("POST /api/tools/website-scrape/preview", objectSchema(["urls"], { urls: array(string({ minLength: 3 }), { minItems: 1, maxItems: 12 }), useAi: boolean() }), "登记官网链接并生成候选预览；公开资料将在后续核验流程中补全。");
 define("POST /api/tools/website-scrape/sync-opportunities", objectSchema(["requestId", "opportunities"], { requestId: string({ minLength: 8, maxLength: 120 }), opportunities: array(objectSchema(["id", "company", "website"], { id: string({ minLength: 1 }), company: string({ minLength: 1 }), business: string(), country: string(), website: string({ minLength: 3 }), contact: string(), contactInfo: string(), description: string(), source: string({ maxLength: 40 }), sourceLabel: string({ maxLength: 80 }) }), { minItems: 1, maxItems: 100 }) }), "把已完成核验并标记为可联系的候选同步为线索；requestId 冻结整批幂等语义，每个候选 ID 必须属于当前账号，预览候选不能绕过核验门禁。");
 defineMany(["POST /api/prospect-strategy-suggestions/{id}/accept", "POST /api/prospect-strategy-suggestions/{id}/reject"], objectSchema([], { note: string({ maxLength: 500 }) }), "接受或拒绝本人获客策略建议。");
 define("POST /api/prospect-strategies/{id}/schedules", objectSchema(["frequency"], { frequency: oneOf("daily", "weekly", "monthly"), timezone: string({ minLength: 1, maxLength: 100 }), recurringCostApproved: boolean() }), "为已批准策略建立定时获客计划；重复外部成本必须明确授权。");
@@ -652,7 +696,7 @@ function refreshViewForPath(path: string) {
     ["/api/customers", "customers"], ["/api/leads", "leads"], ["/api/deals", "pipeline"], ["/api/todos", "todos"],
     ["/api/plan-", "plan"], ["/api/whatsapp", "whatsapp"], ["/api/reminders", "reminders"], ["/api/memos", "memos"],
     ["/api/development-email", "development-email"], ["/api/trade-documents", "documents"], ["/api/prospect", "lead-finder"],
-    ["/api/lead-finder", "lead-finder"], ["/api/reports", "reports"]
+    ["/api/lead-finder", "lead-finder"], ["/api/agent/sales-", "sales-distillation"], ["/api/reports", "reports"]
   ];
   return rules.find(([prefix]) => path.startsWith(prefix))?.[1] || "";
 }
@@ -666,6 +710,7 @@ function completionFor(method: string, path: string): AgentCompletionEvidence {
     "/api/daily-reports/{id}/comments": ["comment.id"], "/api/internal-messages": ["message.id"], "/api/internal-messages/system": ["message.id"],
     "/api/commission/products": ["product.id"], "/api/commission/products/{id}/rules": ["rule.id"], "/api/commission/sales-records": ["record.id"],
     "/api/exam-questions": ["question.id"], "/api/exams": ["exam.id"], "/api/reminders": ["reminder.id"], "/api/trade-documents": ["document.id"],
+    "/api/agent/sales-training": ["run.id"], "/api/agent/sales-distillation": ["distillation.id"],
     "/api/agent/memories": ["memory.id"], "/api/agent/knowledge/documents": ["document.id"], "/api/agent/triggers": ["rule.id"],
     "/api/lead-finder/launch": ["run.id"],
     "/api/prospect-strategies/{id}/schedules": ["schedule.id"],

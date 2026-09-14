@@ -1,7 +1,7 @@
 {
   "id": "trade-documents",
   "name": "贸易单据制作与交付",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "documents",
   "description": "从真实客户和商机制作 PI/CI，推进审批，导出并准备下载贸易单据。",
   "status": "active",

@@ -305,13 +305,22 @@ export function strategyNeedsRecurringCostApproval(
   strategy: ProspectStrategy
 ) {
   return strategy.providerPlan.some((plan) => {
-    if (plan.providerId === "ai_search" || (plan.budgetLimit || 0) > 0) {
+    if ((plan.budgetLimit || 0) > 0) {
       return true;
     }
+    const localCodexOnly = process.env.NODE_ENV !== "test"
+      && process.env.LOCAL_CODEX_ONLY !== "false";
+    const usesLocalCodex = localCodexOnly || store.aiModelConfigs.some((item) =>
+      item.ownerId === strategy.ownerId
+      && item.teamId === strategy.teamId
+      && item.provider === "local-codex"
+      && item.enabled
+    );
+    if (plan.providerId === "ai_search") return !usesLocalCodex;
     const catalog = store.providerCatalog.find((item) =>
       item.code === plan.providerId
     );
-    return catalog?.licensePolicy.tier === "ai"
+    return (catalog?.licensePolicy.tier === "ai" && !usesLocalCodex)
       || catalog?.licensePolicy.tier === "paid";
   });
 }
@@ -398,7 +407,7 @@ export async function createProspectSchedule(input: {
       throw new ProspectScheduleRequestError(
         422,
         "RECURRING_COST_APPROVAL_REQUIRED",
-        "定期运行包含计费或 AI 数据源，需要单独确认持续费用"
+        "定期运行包含付费数据源，需要单独确认持续费用"
       );
     }
     const existing = input.store.prospectSchedules.find((item) =>

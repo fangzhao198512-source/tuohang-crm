@@ -585,6 +585,8 @@ function testCreateAndIdempotency() {
     websiteOpportunities: fixture.store.websiteOpportunities.length
   };
   const result = convertProspectToLead(fixture.store, fixture.input);
+  const sourcePayload = JSON.parse(result.sourceEvent.rawPayload) as Record<string, unknown>;
+  assert.deepEqual(sourcePayload.productLines, ["industrial lighting"]);
   assert.equal(result.replayed, false);
   assert.equal(result.created, true);
   assert.equal(result.lead.ownerId, fixture.ownerId);

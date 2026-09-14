@@ -1,13 +1,43 @@
 import { createAiHttpClient } from "./ai-http-security.js";
 import {
+  aiWebSearchPolicy,
+  isOpenAiModelConfig,
+  webSearchFailureSuggestion
+} from "./ai-web-search-policy.js";
+import {
   ProviderContractError,
   providerHttpStatusError,
   type LeadQuery,
   type RawLead
 } from "./provider-contract.js";
-import type { AiModelConfig } from "./types.js";
+import { parseLocalCodexJsonObject, runLocalCodexTask } from "./local-codex-ai.js";
+import type { AiModelConfig, SessionUser } from "./types.js";
 
 export const AI_MODEL_TIMEOUT_MS = 120_000;
+
+export function isLocalCodexConfig(config: Pick<AiModelConfig, "provider">) {
+  return config.provider === "local-codex";
+}
+
+export function aiModelCanRun(config: Pick<AiModelConfig,
+  "provider" | "apiKey" | "enabled" | "lastTestStatus" | "localRunnerFallback"
+>) {
+  if (!config.enabled) return false;
+  if (!isLocalCodexConfig(config)) return Boolean(config.apiKey);
+  return Boolean(config.localRunnerFallback && config.lastTestStatus === "passed");
+}
+
+function localCodexSession(config: AiModelConfig): SessionUser {
+  return {
+    id: config.ownerId,
+    name: "拓航用户",
+    email: `${config.ownerId}@local.invalid`,
+    role: "sales",
+    teamId: config.teamId,
+    avatar: "拓",
+    authVersion: 1
+  };
+}
 
 function sanitizedAiErrorText(value: unknown) {
   return String(value || "")
@@ -80,6 +110,18 @@ export async function callAiModel(
   ) => Promise<globalThis.Response>,
   timeoutMs = AI_MODEL_TIMEOUT_MS
 ) {
+  if (config.provider === "local-codex") {
+    const result = await runLocalCodexTask(
+      localCodexSession(config),
+      [
+        "你是拓航 CRM 的本地业务助手。只处理用户提供的数据；除非任务明确要求，否则不要访问网页。",
+        "严格遵守输出格式要求，不要修改任何本机文件。",
+        prompt.slice(0, maxInputChars)
+      ].join("\n"),
+      Math.max(30, Math.ceil(Math.min(AI_MODEL_TIMEOUT_MS, timeoutMs) / 1_000))
+    );
+    return result.resultText;
+  }
   const protocol = config.protocol || "openai-compatible";
   const endpointBase = config.baseUrl.replace(/\/+$/, "");
   const secureClient = fetcher ? null : createAiHttpClient(endpointBase);
@@ -283,6 +325,41 @@ export async function callAiModelWithWebSearch(
   fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>,
   timeoutMs = 90_000
 ): Promise<AiWebSearchResult> {
+  if (config.provider === "local-codex") {
+    const result = await runLocalCodexTask(
+      localCodexSession(config),
+      [
+        "必须先使用 Codex 原生 web_search 搜索公开网页，再使用 goodjob_browser 访问并核对承载证据的官方 HTTPS 页面。不要登录、绕过验证码或下载文件。",
+        "每条联系方式必须在 citation URL 对应页面中真实出现；不得猜测邮箱格式、电话号码或联系人姓名。",
+        "最终只输出一个 JSON 对象，不要 Markdown：",
+        '{"content":"结论","citations":[{"title":"来源标题","url":"实际访问的 HTTPS 地址"}],"queries":["实际搜索词"]}',
+        `任务：${prompt.slice(0, maxInputChars)}`
+      ].join("\n"),
+      Math.max(45, Math.ceil(Math.min(AI_MODEL_TIMEOUT_MS, timeoutMs) / 1_000))
+    );
+    const parsed = parseLocalCodexJsonObject(result.resultText);
+    const citations = (Array.isArray(parsed.citations) ? parsed.citations : []).flatMap((raw) => {
+      const item = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+      try {
+        const url = new URL(String(item.url || "").trim());
+        if (url.protocol !== "https:" || url.username || url.password) return [];
+        return [{
+          title: String(item.title || url.hostname).trim().slice(0, 200),
+          url: url.toString(),
+          startIndex: 0,
+          endIndex: 0
+        }];
+      } catch {
+        return [];
+      }
+    });
+    return {
+      content: String(parsed.content || "").trim() || result.resultText.trim(),
+      citations,
+      queries: (Array.isArray(parsed.queries) ? parsed.queries : []).map(String).map((item) => item.trim()).filter(Boolean),
+      usedSearch: citations.length > 0
+    };
+  }
   if ((config.protocol || "openai-compatible") !== "openai-compatible") {
     throw new ProviderContractError({
       code: "PROVIDER_POLICY_BLOCKED",
@@ -490,13 +567,54 @@ export async function aiGenerateLeads(
     `获客目标：${query.goal || "未指定"}`,
     `排除：${query.excludeKeywords || "无"}`
   ].join("\n");
-  const content = await callAiModel(
-    config,
-    prompt,
-    4_000,
-    fetcher,
-    timeoutMs
-  );
+  const requiresWebSearch = isOpenAiModelConfig(config);
+  let content = "";
+  let citedWebsites: string[] = [];
+  if (requiresWebSearch) {
+    const policy = aiWebSearchPolicy(config);
+    if (!policy.ready) {
+      throw new ProviderContractError({
+        code: policy.reasonCode,
+        retryable: false,
+        retryAfterAt: null,
+        publicMessage: `${policy.message}${webSearchFailureSuggestion(policy)}`,
+        httpStatus: null,
+        phase: "search"
+      });
+    }
+    const webResult = await callAiModelWithWebSearch(
+      config,
+      [
+        prompt,
+        "必须先使用 Web Search，再生成候选公司。",
+        "officialWebsite 只能填写搜索引用中出现的企业官网 URL；没有对应引用就留空。",
+        "不要把目录、社交平台、新闻、百科或经销商页面当作企业官网。"
+      ].join("\n"),
+      4_000,
+      fetcher,
+      timeoutMs
+    );
+    if (!webResult.usedSearch || !webResult.citations.length) {
+      throw new ProviderContractError({
+        code: "AI_WEB_SEARCH_NO_CITATION",
+        retryable: false,
+        retryAfterAt: null,
+        publicMessage: "OpenAI 模型未返回 Web Search 引用，无法确认官网；请检查 Responses API Web Search 权限或更换配置。",
+        httpStatus: null,
+        phase: "search"
+      });
+    }
+    content = webResult.content;
+    citedWebsites = webResult.citations.map((item) => item.url);
+  } else {
+    content = await callAiModel(
+      config,
+      prompt,
+      4_000,
+      fetcher,
+      timeoutMs
+    );
+  }
   let parsed: { companies?: unknown };
   try {
     parsed = extractJsonObject(content) as { companies?: unknown };
@@ -513,7 +631,26 @@ export async function aiGenerateLeads(
       const firstCountry =
         query.countries.split(/,|，/)[0]?.trim() || "未知";
       const detail = String(item.description || "").trim();
-      const officialWebsite = String(item.website || "").trim();
+      const proposedWebsite = String(item.website || item.officialWebsite || "").trim();
+      let officialWebsite = "";
+      if (proposedWebsite && citedWebsites.length) {
+        try {
+          const proposed = new URL(proposedWebsite);
+          const match = citedWebsites.find((cited) => {
+            try {
+              return new URL(cited).origin === proposed.origin;
+            } catch {
+              return false;
+            }
+          });
+          officialWebsite = match || "";
+        } catch {
+          officialWebsite = "";
+        }
+      }
+      const unverifiedWebsiteNote = proposedWebsite && !officialWebsite
+        ? `AI 提供候选官网（未被 Web Search 引用确认）：${proposedWebsite}`
+        : "";
       return {
         company: String(item.company || "").trim(),
         officialWebsite,
@@ -526,14 +663,19 @@ export async function aiGenerateLeads(
         ).trim(),
         contact: "待维护",
         contactInfo: "",
-        description: detail
-          ? `${detail}（AI 生成，待核实）`
-          : "AI 生成候选，待核实。",
+        description: [
+          detail ? `${detail}（AI 生成，待核实）` : "AI 生成候选，待核实。",
+          unverifiedWebsiteNote
+        ].filter(Boolean).join("；"),
         confidence: 58,
         sourceUrl: "",
         recordType: "assisted_suggestion",
-        evidenceSummary:
-          `${detail || "AI 生成候选"}；尚未完成外部事实核验。`,
+        evidenceSummary: [
+          detail || "AI 生成候选",
+          officialWebsite
+            ? "官网来自 Web Search 引用，并仍需名称与域名评分确认"
+            : "尚未完成官网引用核验"
+        ].join("；"),
         matchedFields: [
           "company",
           ...(officialWebsite ? ["officialWebsite"] : []),

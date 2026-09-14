@@ -1,7 +1,7 @@
 {
   "id": "prospecting",
   "name": "自动获客闭环",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "prospecting",
   "description": "从获客目标、数据源搜索到清洗、候选复核和导入线索的完整流程。",
   "status": "active",

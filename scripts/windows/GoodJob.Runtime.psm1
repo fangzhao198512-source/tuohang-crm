@@ -168,6 +168,7 @@ function Initialize-GoodJobConfiguration {
             "DB_PASSWORD=$dbPassword"
             "DB_ROOT_PASSWORD=$rootPassword"
             "JWT_SECRET=$(New-SecureToken -Bytes 48)"
+            "PLATFORM_MFA_ENCRYPTION_KEY=$(New-SecureToken -Bytes 48)"
             "SESSION_MASTER_KEY=$(New-SecureToken -Bytes 32)"
             "PROVIDER_CREDENTIAL_KEY=$(New-SecureToken -Bytes 32)"
             "MYSQL_DATA_IMPORT_TOKEN=$(New-SecureToken -Bytes 32 -Hex)"
@@ -190,6 +191,11 @@ function Initialize-GoodJobConfiguration {
         Write-Utf8File -Path $credentialFile -Content "GoodJob CRM 首次登录账号`r`n账号：admin@goodjob.local`r`n密码：$adminPassword`r`n`r`n登录后请立即修改密码。`r`n"
         Protect-GoodJobFile -Path $credentialFile
     }
+    $existingSecrets = Read-DotEnvFile -Path $Context.SecretsFile
+    if (-not $existingSecrets.ContainsKey("PLATFORM_MFA_ENCRYPTION_KEY")) {
+        Add-Content -LiteralPath $Context.SecretsFile -Value "PLATFORM_MFA_ENCRYPTION_KEY=$(New-SecureToken -Bytes 48)" -Encoding UTF8
+        Protect-GoodJobFile -Path $Context.SecretsFile
+    }
     if (-not (Test-Path -LiteralPath $Context.EnvironmentFile)) {
         $content = @(
             "API_PORT=$($Context.ApiPort)"
@@ -197,8 +203,13 @@ function Initialize-GoodJobConfiguration {
             "DATABASE_PORT=$($Context.DatabasePort)"
             "DB_NAME=goodjob_crm"
             "DB_USER=goodjob_app"
+            "LOCAL_DESKTOP_AUTO_LOGIN=true"
         ) -join "`n"
         Write-Utf8File -Path $Context.EnvironmentFile -Content ($content + "`n")
+    }
+    $existingEnvironment = Read-DotEnvFile -Path $Context.EnvironmentFile
+    if (-not $existingEnvironment.ContainsKey("LOCAL_DESKTOP_AUTO_LOGIN")) {
+        Add-Content -LiteralPath $Context.EnvironmentFile -Value "LOCAL_DESKTOP_AUTO_LOGIN=true" -Encoding UTF8
     }
     if (-not (Test-Path -LiteralPath $Context.UpdateConfigFile)) {
         Write-JsonAtomic -Path $Context.UpdateConfigFile -Value ([ordered]@{ mirrorUrl = ""; channel = "stable" })
@@ -459,6 +470,7 @@ function Set-GoodJobRuntimeEnvironment {
     $values = @{
         CRM_STORE = "mysql"; NODE_ENV = "production"; APP_DATABASE_PROFILE = "production"
         CRM_SEED_DEVELOPMENT_DATA = "false"; PORT = [string]$Context.ApiPort; BACKEND_HOST = "127.0.0.1"
+        LOCAL_DESKTOP_AUTO_LOGIN = [string]$config.LOCAL_DESKTOP_AUTO_LOGIN
         CORS_ORIGINS = "http://127.0.0.1:$($Context.ApiPort),http://localhost:$($Context.ApiPort)"
         SESSION_COOKIE_SECURE = "false"; ENABLE_API_DOCS = "false"; PROSPECT_WORKER_ENABLED = "false"
         PROSPECT_QUEUE_REQUIRED = "false"; DATABASE_URL = $databaseUrl; MYSQL_URL = $databaseUrl
@@ -480,6 +492,7 @@ function Set-GoodJobRuntimeEnvironment {
         INITIAL_ADMIN_PASSWORD = [string]$config.INITIAL_ADMIN_PASSWORD
         INITIAL_ADMIN_NAME = [string]$config.INITIAL_ADMIN_NAME
         JWT_SECRET = [string]$config.JWT_SECRET; CRM_JWT_SECRET = [string]$config.JWT_SECRET
+        PLATFORM_MFA_ENCRYPTION_KEY = [string]$config.PLATFORM_MFA_ENCRYPTION_KEY
         PROVIDER_CREDENTIAL_KEY = [string]$config.PROVIDER_CREDENTIAL_KEY
         MYSQL_DATA_IMPORT_TOKEN = [string]$config.MYSQL_DATA_IMPORT_TOKEN
         AGENT_JOB_ENCRYPTION_KEY = [string]$config.AGENT_JOB_ENCRYPTION_KEY

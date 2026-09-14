@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { DataScope } from "../authorization.js";
 import { getStore } from "../store.js";
 import type { SessionUser } from "../types.js";
-import { IntegrationControlPlaneService } from "./integration-service.js";
+import { IntegrationControlPlaneService, integrationEgressDecision } from "./integration-service.js";
 import type { ApprovalDetail, CreateApprovalCallInput, ReconcileCallInput } from "./integration-control-repository.js";
 import type { IntegrationApproval, IntegrationConnection, IntegrationToolCall, ToolSnapshot } from "./integration-types.js";
 
@@ -45,6 +45,12 @@ const tool: ToolSnapshot = {
   discoveredAt: now, reviewedAt: now, reviewedBy: manager.id, permissionCode: "email.send",
   reviewJson: JSON.stringify(review), createdAt: now, updatedAt: now
 };
+
+assert.deepEqual(integrationEgressDecision(tool, { apiToken: "" }).denied, []);
+assert.deepEqual(integrationEgressDecision(tool, { apiToken: null }).denied, []);
+assert.deepEqual(integrationEgressDecision(tool, { apiToken: "must-not-leave" }).denied, [
+  { field: "apiToken", classification: "secret" }
+]);
 
 function inScope(teamId: string, ownerId: string, scope: DataScope) {
   return scope.type === "platform" || (scope.teamId === teamId && (scope.type === "team" || scope.ownerId === ownerId));

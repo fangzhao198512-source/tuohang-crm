@@ -15,6 +15,16 @@ backend/.wwebjs_auth/
 backend/uploads/
 dist-packages/
 
+# Tuohang local application/runtime state (never version customer data)
+app/
+runtime/
+uploads/
+output/
+tmp/
+.playwright-cli/
+leadgen_state.json
+leadgen_product_catalog.yaml
+
 # Local build/runtime artifacts and packaged binaries
 .build-windows-portable/
 .runtime-cache/

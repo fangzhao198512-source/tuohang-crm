@@ -56,7 +56,13 @@ export class GoodJobRunnerClient {
     codexThreadId: string;
   }) {
     return this.request<{ ok: boolean; status: string }>(`/api/integrations/runner-agent/tasks/${encodeURIComponent(taskId)}/complete`, {
-      leaseToken, ...input
+      leaseToken,
+      ...input,
+      // Keep completion reports inside the HTTP contract before Zod validation;
+      // server-side truncation happens too late for oversized CLI stderr.
+      resultText: input.resultText.slice(0, 200_000),
+      errorMessage: input.errorMessage.slice(0, 4000),
+      outputTruncated: input.outputTruncated || input.resultText.length > 200_000
     });
   }
 }

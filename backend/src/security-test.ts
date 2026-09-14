@@ -140,7 +140,7 @@ try {
 
   const oversizedJson = await request("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: "nobody@example.com", password: "x", padding: "x".repeat(2 * 1024 * 1024 + 100) })
+    body: JSON.stringify({ email: "nobody@example.com", password: "x", padding: "x".repeat(3 * 1024 * 1024 + 100) })
   });
   await expectStatus("oversized JSON", oversizedJson.response.status, 413);
   results.oversizedJson = oversizedJson.response.status;

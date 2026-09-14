@@ -4,8 +4,9 @@ import {
   type LeadQuery
 } from "./provider-contract.js";
 import type { AiModelConfig } from "./types.js";
+import { AI_SEARCH_ADAPTER_VERSION } from "./ai-search-adapter-versions.js";
 
-export const AI_SEARCH_ADAPTER_VERSION = "ai-search-control-v1";
+export { AI_SEARCH_ADAPTER_VERSION } from "./ai-search-adapter-versions.js";
 
 export function aiSearchTimeoutMs() {
   const configured = Number(process.env.AI_SEARCH_TIMEOUT_MS || 75_000);

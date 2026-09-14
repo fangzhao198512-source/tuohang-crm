@@ -58,7 +58,11 @@ async function resolveAllowedAddress(hostname: string) {
     ? [{ address: normalizedHostname, family: isIP(normalizedHostname) }]
     : await lookup(normalizedHostname, { all: true, verbatim: true });
   const allowed = addresses.filter((item) => !isPrivateNetworkAddress(item.address));
-  if (!allowed.length || allowed.length !== addresses.length) {
+  // The request is pinned to the selected address below, so private answers can
+  // be ignored safely when a hostname also has a usable public answer. This is
+  // important on Windows proxy/TUN setups that synthesize a private IPv6 answer
+  // alongside a routable IPv4 answer.
+  if (!allowed.length) {
     throw policyError("数据源地址未通过公网安全检查");
   }
   return allowed[0];
@@ -72,11 +76,16 @@ export async function resolveProviderPublicAddresses(hostname: string) {
   const addresses = isIP(normalizedHostname)
     ? [{ address: normalizedHostname, family: isIP(normalizedHostname) }]
     : await lookup(normalizedHostname, { all: true, verbatim: true });
-  if (!addresses.length
-    || addresses.some((item) => isPrivateNetworkAddress(item.address))) {
+  const allowed = addresses.filter((item) => !isPrivateNetworkAddress(item.address));
+  // Keep this preflight aligned with requestOnce(): Windows proxy/TUN software
+  // can synthesize a private IPv6 answer beside the address that the pinned
+  // HTTPS request can actually use. Rejecting the whole hostname in that case
+  // produces false policy blocks. We still pin every request to one of the
+  // filtered addresses, so a private DNS answer can never be selected.
+  if (!allowed.length) {
     throw policyError("数据源地址未通过公网安全检查");
   }
-  return addresses.map((item) => ({
+  return allowed.map((item) => ({
     address: item.address,
     family: item.family
   }));
@@ -118,13 +127,14 @@ function redirectTarget(
   policy: ProviderNetworkPolicy,
   hasSensitiveRequest: boolean
 ) {
-  const next = validateTarget(new URL(location, current).toString(), policy, true);
+  const unresolvedNext = new URL(location, current);
   const currentHost = normalizeNetworkHostname(current.hostname);
-  const nextHost = normalizeNetworkHostname(next.hostname);
+  const nextHost = normalizeNetworkHostname(unresolvedNext.hostname);
   const redirectHosts = (policy.redirectHosts || []).map(normalizeNetworkHostname);
   if (nextHost !== currentHost && !redirectHosts.includes(nextHost)) {
-    throw policyError("数据源跨主机重定向未获批准");
+    throw policyError(`数据源跳转到新域名 ${nextHost}，需人工确认后更新官网地址`);
   }
+  const next = validateTarget(unresolvedNext.toString(), policy, true);
   if (nextHost !== currentHost && hasSensitiveRequest) {
     throw policyError("携带凭据的数据源请求禁止跨主机重定向");
   }

@@ -231,9 +231,19 @@ const findTenderResponseSchema = z.object({
 function readFindTenderCursor(value: string) {
   if (!value) return null;
   try {
-    const parsed = JSON.parse(value) as { cursor?: unknown; updatedTo?: unknown };
-    return typeof parsed.cursor === "string" && typeof parsed.updatedTo === "string"
-      ? { cursor: parsed.cursor, updatedTo: parsed.updatedTo }
+    const parsed = JSON.parse(value) as {
+      cursor?: unknown;
+      updatedFrom?: unknown;
+      updatedTo?: unknown;
+    };
+    return typeof parsed.cursor === "string"
+      && typeof parsed.updatedFrom === "string"
+      && typeof parsed.updatedTo === "string"
+      ? {
+          cursor: parsed.cursor,
+          updatedFrom: parsed.updatedFrom,
+          updatedTo: parsed.updatedTo
+        }
       : null;
   } catch {
     return null;
@@ -243,7 +253,7 @@ function readFindTenderCursor(value: string) {
 export const UK_FIND_A_TENDER_PROVIDER = defineProvider({
   id: "uk_find_a_tender",
   name: "英国 Find a Tender",
-  adapterVersion: "1.0.0",
+  adapterVersion: "1.0.1",
   tier: "free",
   category: "company",
   requiresKey: false,
@@ -269,10 +279,11 @@ export const UK_FIND_A_TENDER_PROVIDER = defineProvider({
     url.searchParams.set("limit", "100");
     const saved = readFindTenderCursor(cursor);
     if (saved) {
+      url.searchParams.set("updatedFrom", saved.updatedFrom);
       url.searchParams.set("updatedTo", saved.updatedTo);
       url.searchParams.set("cursor", saved.cursor);
     } else {
-      url.searchParams.set("updatedFrom", `${dateText(recentDate(18), "iso")}T00:00:00Z`);
+      url.searchParams.set("updatedFrom", `${dateText(recentDate(18), "iso")}T00:00:00`);
     }
     const response = await tools.http.fetch(url.toString(), {
       method: "GET",
@@ -326,9 +337,18 @@ export const UK_FIND_A_TENDER_PROVIDER = defineProvider({
     if (data.links?.next) {
       const next = new URL(data.links.next);
       const cursorValue = next.searchParams.get("cursor");
+      const updatedFrom = next.searchParams.get("updatedFrom");
       const updatedTo = next.searchParams.get("updatedTo");
-      if (next.hostname === FIND_TENDER_HOST && next.pathname === FIND_TENDER_PATH && cursorValue && updatedTo) {
-        nextCursor = JSON.stringify({ cursor: cursorValue, updatedTo });
+      if (next.hostname === FIND_TENDER_HOST
+        && next.pathname === FIND_TENDER_PATH
+        && cursorValue
+        && updatedFrom
+        && updatedTo) {
+        nextCursor = JSON.stringify({
+          cursor: cursorValue,
+          updatedFrom,
+          updatedTo
+        });
       }
     }
     return {

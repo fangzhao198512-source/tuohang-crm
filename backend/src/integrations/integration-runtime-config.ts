@@ -47,7 +47,7 @@ export function validateIntegrationControlPlaneConfig(
     if (!value) continue;
     const url = new URL(value);
     const loopback = ["127.0.0.1", "localhost", "::1"].includes(url.hostname);
-    if (url.protocol !== "https:" && !(env.NODE_ENV !== "production" && url.protocol === "http:" && loopback)) {
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
       throw new Error(`${name} 必须使用 HTTPS`);
     }
   }

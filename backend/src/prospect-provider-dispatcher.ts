@@ -234,7 +234,7 @@ implements ProspectExecutionProviderDispatcher {
           retryable: false,
           retryAfterAt: null,
           publicMessage: request.providerCode === "ai_search"
-            ? "当前账号没有可用于自动获客的 AI 模型：请保存 API Key、启用该配置，并勾选“自动获客”"
+            ? "当前账号没有可执行的本地 Codex 搜客配置：请连接并测试 Runner，并启用自动获客"
             : `数据源 ${request.providerCode} 未安装可执行适配器`,
           httpStatus: null,
           phase: "search"

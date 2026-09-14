@@ -339,6 +339,20 @@ function findApprovedDecision(
   return selected;
 }
 
+function campaignProductLines(
+  store: CrmStore,
+  decision: ProspectContactabilityDecision
+) {
+  const version = store.prospectCampaignVersions.find((item) =>
+    item.teamId === decision.teamId
+    && item.campaignId === decision.campaignId
+    && item.version === decision.campaignVersion
+  );
+  return [...new Set((version?.snapshot.products || [])
+    .map((item) => String(item || "").trim())
+    .filter(Boolean))];
+}
+
 function findApprovedChannel(
   store: CrmStore,
   input: NormalizedConversion,
@@ -623,6 +637,9 @@ function convertOnLocalStore(
       channelId: channel.id,
       contactId: contact.id,
       approvedAt: decision.approvedAt,
+      campaignId: decision.campaignId,
+      campaignVersion: decision.campaignVersion,
+      productLines: campaignProductLines(local, decision),
       sourceEvidence: input.sourceEvidence
     }),
     ownerId: input.ownerId,

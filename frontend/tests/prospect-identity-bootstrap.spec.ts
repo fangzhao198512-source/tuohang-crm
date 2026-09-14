@@ -87,6 +87,16 @@ test("identity bootstrap streams progress and ends with details folded", async (
       requestId: `identity-ui-details-${suffix}`
     }
   });
+  await apiFromPage(page, "/api/prospect-list/batch", {
+    method: "PATCH",
+    body: {
+      ids: [candidateId],
+      action: "shortlist",
+      sourceRunId: `identity-ui-run-${suffix}`,
+      requestId: `identity-ui-shortlist-${suffix}`,
+      effectiveAt: new Date().toISOString()
+    }
+  });
 
   const now = new Date().toISOString();
   const lei = "529900T8BM49AURSDO55";

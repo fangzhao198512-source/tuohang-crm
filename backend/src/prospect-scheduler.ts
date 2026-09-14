@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { AI_SEARCH_ADAPTER_VERSION } from "./ai-search-provider.js";
+import { resolveAiSearchAdapterVersion } from "./ai-search-runtime-resolution.js";
 import { getProvider } from "./lead-providers.js";
 import { PROVIDER_CONTRACT_VERSION } from "./provider-contract.js";
 import { createProspectRun, ProspectRunRequestError } from "./prospect-runs.js";
@@ -165,7 +165,11 @@ export class ProspectScheduler {
         )
         && item.endpointCode === "company-search"
         && item.adapterVersion === (
-          provider?.adapterVersion || AI_SEARCH_ADAPTER_VERSION
+          provider?.adapterVersion || resolveAiSearchAdapterVersion(
+            this.store,
+            schedule.teamId,
+            schedule.ownerId
+          )
         )
         && item.contractVersion === (
           provider?.contractVersion || PROVIDER_CONTRACT_VERSION

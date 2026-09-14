@@ -228,7 +228,9 @@ const findTenderPage = await searchWithMock({
   provider: UK_FIND_A_TENDER_PROVIDER,
   country: "United Kingdom",
   payload: {
-    links: {},
+    links: {
+      next: "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?limit=100&updatedFrom=2026-07-01T00%3A00%3A00&updatedTo=2026-07-15T00%3A00%3A00&cursor=MTAwM%3D"
+    },
     releases: [{
       ocid: "ocds-example-1",
       id: "notice-001",
@@ -260,6 +262,57 @@ const findTenderPage = await searchWithMock({
 });
 assert.equal(findTenderPage.records[0]?.company, "Example Water Authority");
 assert.equal(findTenderPage.records[0]?.contactInfo, "buyer@example.gov.uk");
+assert.ok(findTenderPage.nextCursor);
+setProviderHttpTestTransport(async (url) => {
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get("limit"), "100");
+  assert.equal(
+    parsed.searchParams.get("updatedFrom"),
+    "2026-07-01T00:00:00"
+  );
+  assert.equal(
+    parsed.searchParams.get("updatedTo"),
+    "2026-07-15T00:00:00"
+  );
+  assert.equal(parsed.searchParams.get("cursor"), "MTAwM=");
+  return new Response(JSON.stringify({ links: {}, releases: [] }), {
+    status: 200,
+    headers: { "content-type": "application/json" }
+  });
+});
+await UK_FIND_A_TENDER_PROVIDER.search!(
+  {
+    query: query("United Kingdom"),
+    cursor: findTenderPage.nextCursor || ""
+  },
+  { apiKey: "" },
+  tools(UK_FIND_A_TENDER_PROVIDER)
+);
+
+setProviderHttpTestTransport(async (url) => {
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.has("cursor"), false);
+  assert.equal(parsed.searchParams.has("updatedTo"), false);
+  assert.match(
+    parsed.searchParams.get("updatedFrom") || "",
+    /^\d{4}-\d{2}-\d{2}T00:00:00$/
+  );
+  return new Response(JSON.stringify({ links: {}, releases: [] }), {
+    status: 200,
+    headers: { "content-type": "application/json" }
+  });
+});
+await UK_FIND_A_TENDER_PROVIDER.search!(
+  {
+    query: query("United Kingdom"),
+    cursor: JSON.stringify({
+      cursor: "legacy",
+      updatedTo: "2026-07-15T00:00:00"
+    })
+  },
+  { apiKey: "" },
+  tools(UK_FIND_A_TENDER_PROVIDER)
+);
 
 const samPage = await searchWithMock({
   provider: SAM_OPPORTUNITIES_PROVIDER,

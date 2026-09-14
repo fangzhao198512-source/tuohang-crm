@@ -9,7 +9,7 @@ async function loginAsManager(page: Page) {
 }
 
 async function openView(page: Page, view: string) {
-  await page.locator(`.nav button[data-view="${view}"]`).click();
+  await page.locator(`.nav button[data-view="${view}"]`).first().click();
   await expect(page.locator(`#${view}`)).toHaveClass(/active/u);
 }
 
