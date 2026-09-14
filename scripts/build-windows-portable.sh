@@ -293,14 +293,15 @@ cat > "$PACKAGE_ROOT/README-FIRST.txt" <<'EOF'
 2. 双击 INSTALL-TUOHANG.cmd 安装；也可不安装，直接在解压目录运行。
 3. 安装完成后会自动进入激活并启动流程；输入激活码且校验成功后，拓航 CRM 会直接启动并打开浏览器。
 4. 此后双击桌面的“拓航 CRM”快捷方式即可运行；授权失效时会先提示重新激活。
-5. 授权默认包含 1 条产品线；需要多产品线时，请联系授权管理员增加额度。
-6. 在 CRM 的 Runner 页面生成配对码，双击 PAIR-CODEX-RUNNER.cmd；程序会自动发现已登录的 Windows Codex Desktop CLI。
-7. 自动首条 WhatsApp 需先配对 Runner，再在产品配置中检查完整正文、每轮上限和随机间隔后显式启用；客户回复后不自动继回。
-8. Node.js 与 MariaDB 均在包内，不安装系统服务，也不会修改电脑现有 Node/MySQL。
-9. 业务数据、上传、日志和备份位于：%LOCALAPPDATA%\TuohangCRM
-10. 首次账号位于：%LOCALAPPDATA%\TuohangCRM\config\首次登录账号.txt
-11. 故障时运行 DIAGNOSE-TUOHANG.cmd 或 RUNNER-DOCTOR.cmd；更新使用 UPDATE-TUOHANG.cmd。
-12. 安装包不包含发行方的客户数据、密钥、浏览器会话、Gmail/WhatsApp 登录或其他产品。
+5. 授权默认包含 1 个老板管理账号、1 个业务员席位和 1 条产品线；老板账号可以亲自做业务且不占业务员席位。
+6. 默认发送通道是本机浏览器当前登录的 1 个 Gmail 和 1 个 WhatsApp Web；CRM 席位不会生成额外的邮箱或 WhatsApp 登录。
+7. 在 CRM 的 Runner 页面生成配对码，双击 PAIR-CODEX-RUNNER.cmd；程序会自动发现已登录的 Windows Codex Desktop CLI。
+8. 自动首条 WhatsApp 需先配对 Runner，再在产品配置中检查完整正文、每轮上限和随机间隔后显式启用；客户回复后不自动继回。
+9. Node.js 与 MariaDB 均在包内，不安装系统服务，也不会修改电脑现有 Node/MySQL。
+10. 业务数据、上传、日志和备份位于：%LOCALAPPDATA%\TuohangCRM
+11. 首次账号位于：%LOCALAPPDATA%\TuohangCRM\config\首次登录账号.txt
+12. 故障时运行 DIAGNOSE-TUOHANG.cmd 或 RUNNER-DOCTOR.cmd；更新使用 UPDATE-TUOHANG.cmd。
+13. 安装包不包含发行方的客户数据、密钥、浏览器会话、Gmail/WhatsApp 登录或其他产品。
 
 支持：Windows 10 1809+ / Windows 11，x64。
 法律与第三方许可声明位于 app\LICENSE、app\NOTICE 和 app\THIRD_PARTY_NOTICES.md。

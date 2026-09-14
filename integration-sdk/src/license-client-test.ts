@@ -67,11 +67,12 @@ try {
       const serverTime = Date.now();
       return new Response(JSON.stringify(responseEnvelope({ ...proof, productId: TUOHANG_PRODUCT_ID,
         revision: 2, serverTime: new Date(serverTime).toISOString(), expiresAt: new Date(serverTime + 60_000).toISOString(),
-        validUntil: new Date(serverTime + 10_000).toISOString(), productLineLimit: 1 })));
+        validUntil: new Date(serverTime + 10_000).toISOString(), productLineLimit: 1, salesSeatLimit: 1 })));
     }
   });
   assert.equal(permit.revision, 2);
   assert.equal(permit.productLineLimit, 1);
+  assert.equal(permit.salesSeatLimit, 1);
   assert.ok(readFileSync(`${configPath}.product-lines`, "utf8").includes("signature"));
 
   const previousConfigPath = process.env.TUOHANG_LICENSE_CONFIG;
@@ -84,7 +85,7 @@ try {
       const serverTime = Date.now();
       return new Response(JSON.stringify(responseEnvelope({ ...proof, productId: TUOHANG_PRODUCT_ID,
         revision: 3, serverTime: new Date(serverTime).toISOString(), expiresAt: new Date(serverTime + 60_000).toISOString(),
-        validUntil: new Date(serverTime + 10_000).toISOString(), productLineLimit: 1 })));
+        validUntil: new Date(serverTime + 10_000).toISOString(), productLineLimit: 1, salesSeatLimit: 1 })));
     }) as typeof fetch;
     const firstLine = await authorizeProductLine(`line_${"b".repeat(32)}`, "c".repeat(64));
     assert.equal(firstLine.productLineUsed, 1);

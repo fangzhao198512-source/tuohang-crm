@@ -181,9 +181,11 @@ export function createPlatformOperationsService(pool: mysql.Pool): PlatformOpera
         `SELECT t.id, t.code, t.name, t.status, t.plan_code, t.seat_limit,
           t.trial_expires_at, t.authz_revision, t.created_at,
           COUNT(tm.id) AS member_count,
-          SUM(CASE WHEN tm.status = 'active' THEN 1 ELSE 0 END) AS active_member_count
+          SUM(CASE WHEN tm.status = 'active' THEN 1 ELSE 0 END) AS active_member_count,
+          SUM(CASE WHEN tm.status = 'active' AND u.role IN ('sales', 'manager') THEN 1 ELSE 0 END) AS active_sales_seat_count
          FROM tenants t
          LEFT JOIN tenant_memberships tm ON tm.tenant_id = t.id
+         LEFT JOIN users u ON u.id = tm.user_id
          GROUP BY t.id, t.code, t.name, t.status, t.plan_code, t.seat_limit,
           t.trial_expires_at, t.authz_revision, t.created_at
          ORDER BY t.created_at DESC`
@@ -192,6 +194,7 @@ export function createPlatformOperationsService(pool: mysql.Pool): PlatformOpera
         id: row.id, code: row.code, name: row.name, status: row.status,
         planCode: row.plan_code, seatLimit: Number(row.seat_limit),
         memberCount: Number(row.member_count), activeMemberCount: Number(row.active_member_count),
+        activeSalesSeatCount: Number(row.active_sales_seat_count),
         authorizationRevision: Number(row.authz_revision),
         trialExpiresAt: row.trial_expires_at ? new Date(row.trial_expires_at).toISOString() : "",
         createdAt: new Date(row.created_at).toISOString()
@@ -202,7 +205,7 @@ export function createPlatformOperationsService(pool: mysql.Pool): PlatformOpera
       const name = String(input.name || "").trim();
       const code = String(input.code || "").trim().toLowerCase();
       const reason = String(input.reason || "新公司开通").trim();
-      const seatLimit = Math.max(1, Math.min(10000, Number(input.seatLimit || 50)));
+      const seatLimit = Math.max(1, Math.min(100, Number(input.seatLimit || 1)));
       const planCode = String(input.planCode || "beta").trim().slice(0, 40);
       if (name.length < 2 || !/^[a-z0-9][a-z0-9_-]{1,62}$/u.test(code)) fail(400, "公司名称或公司编码格式无效");
       return withTransaction(pool, async (connection) => {

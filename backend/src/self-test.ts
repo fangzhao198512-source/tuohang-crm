@@ -3092,6 +3092,12 @@ try {
   });
   if (forbiddenSuper.response.status !== 403) throw new Error("admin must not create super admin");
 
+  // The licensed default is one salesperson seat. Release the fixture
+  // salesperson before exercising account creation as a seat replacement.
+  const occupiedSalesSeats = getStore().users.filter((item) =>
+    item.teamId === "europe" && item.status === "active" && ["sales", "manager"].includes(item.role)
+  );
+  occupiedSalesSeats.forEach((item) => { item.status = "disabled"; });
   const account = await request("/api/accounts", {
     method: "POST",
     headers: { authorization: `Bearer ${adminToken}` },
@@ -3127,6 +3133,7 @@ try {
     body: JSON.stringify({ email: account.json.account.email, password: "changed123" })
   });
   if (loginDeleted.response.status !== 401) throw new Error("deleted account must not login");
+  occupiedSalesSeats.forEach((item) => { item.status = "active"; });
 
   console.log(JSON.stringify({
     ok: true,

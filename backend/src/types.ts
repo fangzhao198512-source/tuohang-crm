@@ -2041,7 +2041,7 @@ export interface ProspectStrategyEvent {
   createdAt: string;
 }
 
-export type ProspectScheduleFrequency = "daily" | "weekly" | "monthly";
+export type ProspectScheduleFrequency = "hourly" | "daily" | "weekly" | "monthly";
 export type ProspectScheduleStatus = "active" | "paused";
 
 export interface ProspectSchedule {

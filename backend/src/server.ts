@@ -1,6 +1,7 @@
 import cors from "cors";
 import { activateInstalledLicense, authorizeProductLine, inspectLicenseStatus, LicenseError, licenseRequired, requireLicense, TUOHANG_PRODUCT_ID } from "@goodjob/integration-connector-sdk";
 import { licenseGate } from "./license-gate.js";
+import { assertSalesSeatCapacity, DEFAULT_SALES_SEAT_LIMIT, normalizeSalesSeatLimit, roleUsesSalesSeat } from "./sales-seat-policy.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
@@ -12,7 +13,8 @@ import path from "node:path";
 import nodemailer from "nodemailer";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { CatalogError, catalogView, materialFile, saveProduct, uploadMaterial, unbindMaterial } from "./leadgen-catalog.js";
+import { CatalogError, catalogAutomationSnapshot, catalogView, materialFile, saveProduct, uploadMaterial, unbindMaterial } from "./leadgen-catalog.js";
+import { ensureLeadgenProductAutomation, leadgenAutomationMarker, leadgenAutomationRuntime } from "./leadgen-automation.js";
 import { exportAdvancedDocumentTemplate, listAdvancedDocumentTemplates } from "./advanced-document-templates.js";
 import { ExcelPreviewUnavailableError, excelBufferSha256, renderExcelBufferToPdf } from "./excel-preview.js";
 import { createTradeDocumentImportAnalysis, parseTradeDocumentImport, TRADE_DOCUMENT_IMPORT_MAX_BYTES, tradeDocumentImportSha256 } from "./trade-document-import.js";
@@ -3850,7 +3852,10 @@ async function sendIamMutation(req: Request, res: Response, operation: Parameter
   const service = iamServiceOrFail(res);
   if (!service) return;
   try {
-    const result = await service.mutate(req.user!, operation, payload, iamMutationContext(req));
+    const result = await service.mutate(req.user!, operation, payload, {
+      ...iamMutationContext(req),
+      salesSeatLimit: res.locals.licensePermit?.salesSeatLimit
+    });
     if (operation === "member.create" || operation === "member.update") await getStore().reloadIamUsers?.();
     res.json(result);
   } catch (error) {
@@ -3995,7 +4000,7 @@ app.post("/api/platform/v1/tenants", requireAuth, asyncRoute(async (req, res) =>
     name: z.string().trim().min(2).max(200),
     code: z.string().trim().min(2).max(64),
     planCode: z.string().trim().max(40).optional(),
-    seatLimit: z.number().int().min(1).max(10000).optional(),
+    seatLimit: z.number().int().min(1).max(100).optional(),
     reason: z.string().trim().min(2).max(500).optional()
   }).parse(req.body);
   await sendPlatformAction(res, () => service.createTenant(req.user!, body, platformMutationContext(req)), "公司创建失败");
@@ -4416,6 +4421,20 @@ app.post("/api/accounts", requireAuth, asyncRoute(async (req, res) => {
   if (body.role === "admin" && store.users.some((user) => user.role === "admin" && user.teamId === teamId)) {
     res.status(409).json({ message: "该团队已存在管理员，每个公测团队只允许一名管理员" });
     return;
+  }
+  if (roleUsesSalesSeat(body.role)) {
+    let salesSeatLimit = normalizeSalesSeatLimit(res.locals.licensePermit?.salesSeatLimit, DEFAULT_SALES_SEAT_LIMIT);
+    if (!res.locals.licensePermit && store.iamManagement) {
+      try {
+        const overview = await store.iamManagement.getOverview(req.user!);
+        salesSeatLimit = normalizeSalesSeatLimit((overview.company as { seatLimit?: number } | undefined)?.seatLimit, salesSeatLimit);
+      } catch {
+        // Legacy development stores may not have an IAM company snapshot yet.
+      }
+    }
+    const activeSalesSeats = store.users.filter((user) => user.teamId === teamId
+      && user.status !== "disabled" && roleUsesSalesSeat(user.role)).length;
+    assertSalesSeatCapacity(activeSalesSeats, salesSeatLimit, body.role);
   }
   const user = {
     id: `u_${Date.now()}`,
@@ -15259,7 +15278,7 @@ const agentExecutionRuntime: AgentExecutionRuntime = {
     const accounts = await communicationRequest<Account[]>(session, "/accounts");
     const requestedAccountId = agentInputText(input, "accountId");
     const account = accounts.find((item) => item.status === "connected" && (!requestedAccountId || item.id === requestedAccountId));
-    if (!account) throw new Error("当前账号没有已连接的 Communication 发送账号，请先扫码或配置 Meta 账号");
+    if (!account) throw new Error("当前账号没有已连接的 WhatsApp Web 发送账号，请先在拓航扫码连接");
     const contacts = await communicationRequest<Contact[]>(session, `/contacts?accountId=${encodeURIComponent(account.id)}`);
     let contact = contacts.find((item) => item.phone.replace(/[\s()-]/g, "") === phone);
     if (!contact) {
@@ -16223,11 +16242,272 @@ async function withProductLineEntitlement<T extends object>(view: T) {
     }
   };
 }
-app.get("/api/leadgen-catalog", asyncRoute(async (_req, res) => {
+
+async function leadgenExecutionReadiness(user: SessionUser, product?: Record<string, unknown>) {
+  const ai = aiSearchStatus(user);
+  const storedUser = getStore().users.find((item) => item.id === user.id && item.teamId === user.teamId);
+  const wantsEmail = Boolean(product?.email_auto_first_message);
+  const wantsWhatsApp = Boolean(product?.whatsapp_auto_first_message);
+  const emailReady = Boolean(
+    storedUser?.outboundEmail
+    && storedUser.smtpHost
+    && storedUser.smtpUser
+    && storedUser.smtpPassword
+  );
+  let whatsAppReady = false;
+  let whatsAppMessage = "尚未要求 WhatsApp 自动首发";
+  if (wantsWhatsApp) {
+    try {
+      const accounts = await communicationRequest<Array<{ id: string; name: string; status: string }>>(user, "/accounts");
+      const connected = accounts.find((item) => item.status === "connected");
+      whatsAppReady = Boolean(connected);
+      whatsAppMessage = connected
+        ? `WhatsApp Web 已连接：${connected!.name || connected!.id}`
+        : "没有已连接的 WhatsApp Web 账号";
+    } catch (error) {
+      whatsAppMessage = `WhatsApp Web 检查失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  const missing: string[] = [];
+  if (!ai.ready || !ai.enabled) missing.push(ai.lastTestMessage || "请先连接并测试本地 Codex Runner");
+  if (wantsEmail && !emailReady) missing.push("请先在个人设置中保存并测试发件邮箱（SMTP）");
+  if (wantsWhatsApp && !whatsAppReady) missing.push(whatsAppMessage);
+  if (!wantsEmail && !wantsWhatsApp && product) missing.push("请至少启用邮件或 WhatsApp Web 的自动首触达");
+  return {
+    ready: missing.length === 0,
+    missing,
+    ai: {
+      ready: Boolean(ai.ready && ai.enabled),
+      provider: "local-codex",
+      message: ai.lastTestMessage,
+      lastTestAt: ai.lastTestAt
+    },
+    channels: {
+      email: { selected: wantsEmail, ready: emailReady },
+      whatsapp_web: { selected: wantsWhatsApp, ready: whatsAppReady, message: whatsAppMessage }
+    }
+  };
+}
+
+async function leadgenCatalogResponse(user: SessionUser) {
+  const snapshot = await catalogAutomationSnapshot();
+  const runtime = leadgenAutomationRuntime(getStore(), user, snapshot.products);
+  const view = await catalogView(undefined, runtime);
+  const activeProduct = snapshot.products.find((item) => item.status === "active");
+  return withProductLineEntitlement({
+    ...view,
+    execution_readiness: await leadgenExecutionReadiness(user, activeProduct)
+  });
+}
+
+let leadgenOutreachBusy = false;
+let leadgenOutreachTimer: NodeJS.Timeout | null = null;
+
+function leadgenMessageTemplate(template: string, product: Record<string, any>, candidate: WebsiteOpportunity) {
+  return template
+    .replaceAll("{{company}}", candidate.company || "there")
+    .replaceAll("{{country}}", candidate.country || "your market")
+    .replaceAll("{{contact}}", candidate.contact && candidate.contact !== "待维护" ? candidate.contact : "there")
+    .replaceAll("{{product}}", product.display_name || product.brand || "our products")
+    .replaceAll("{{sender}}", product.handoff_to || "our export team");
+}
+
+function leadgenRandomGapMs(product: Record<string, any>, candidateId: string) {
+  const min = Math.max(2, Math.min(60, Number(product.whatsapp_delay_min_minutes || 5)));
+  const max = Math.max(min, Math.min(120, Number(product.whatsapp_delay_max_minutes || 15)));
+  const seed = Number.parseInt(createHash("sha256").update(`${product.product_id}:${candidateId}`).digest("hex").slice(0, 8), 16);
+  return (min + (seed % (max - min + 1))) * 60_000;
+}
+
+async function sendLeadgenApprovedCandidate(input: {
+  product: Record<string, any>;
+  candidate: WebsiteOpportunity;
+  user: SessionUser;
+}) {
+  const { product, candidate, user } = input;
+  const store = getStore();
+  const approved = currentApprovedProspectDecision(store, candidate);
+  if (!approved) return false;
+  const channel = approved.channel.channelType;
+  const requestId = `leadgen-auto:${product.product_id}:${candidate.id}:${channel}`;
+  const duplicate = store.prospectTouchpoints.find((item) =>
+    item.teamId === user.teamId
+    && item.tenantProspectId === candidate.tenantProspectId
+  );
+  if (duplicate || store.prospectTouchpoints.some((item) => item.requestId === requestId)) return false;
+  if (channel === "email" && product.email_auto_first_message) {
+    const stored = store.users.find((item) => item.id === user.id && item.teamId === user.teamId);
+    if (!stored) throw new Error("自动开发所属账号不存在");
+    const eligibility = assertProspectEmailOutreachEligible(store, candidate, approved.channel.value);
+    const subject = leadgenMessageTemplate(String(product.email_subject || ""), product, candidate).slice(0, 160);
+    const body = leadgenMessageTemplate(String(product.email_first_message || ""), product, candidate).slice(0, 6000);
+    const dispatch = await dispatchOutboundEmail(store, stored, {
+      requestId,
+      entityType: "prospect_candidate",
+      entityId: candidate.id,
+      to: eligibility.recipient,
+      subject,
+      body,
+      source: "leadgen_automatic_first_contact",
+      executionId: requestId
+    });
+    await recordProspectTouchpoint(store, {
+      candidate,
+      actorId: user.id,
+      channel: "email",
+      direction: "outbound",
+      contactValue: eligibility.recipient,
+      subject,
+      content: body,
+      requestId,
+      occurredAt: dispatch.log.sentAt,
+      messageId: dispatch.log.messageId
+    });
+    await persistCandidateChanges(store, [candidate]);
+    return true;
+  }
+  if (channel === "whatsapp" && product.whatsapp_auto_first_message) {
+    const phone = approved.channel.value.trim().replace(/[\s()-]/gu, "");
+    const eligibility = assertCrmOutreachEligible(store, {
+      target: { entityType: "candidate", entity: candidate },
+      actorId: user.id,
+      channel: "whatsapp",
+      recipient: phone
+    });
+    type Account = { id: string; status: string; name: string };
+    type Contact = { id: string; accountId: string; phone: string };
+    type Conversation = { id: string; accountId: string };
+    type Message = { id: string; status: string; createdAt: string };
+    const accounts = await communicationRequest<Account[]>(user, "/accounts");
+    const account = accounts.find((item) => item.status === "connected");
+    if (!account) throw new Error("WhatsApp Web 已离线，自动首发已停止");
+    const contacts = await communicationRequest<Contact[]>(user, `/contacts?accountId=${encodeURIComponent(account.id)}`);
+    let contact = contacts.find((item) => item.phone.replace(/[\s()-]/gu, "") === eligibility.recipient.replace(/[\s()-]/gu, ""));
+    if (!contact) {
+      contact = await communicationRequest<Contact>(user, "/contacts", {
+        method: "POST",
+        body: JSON.stringify({ accountId: account.id, displayName: candidate.contact || candidate.company, phone: eligibility.recipient, createCrmContact: false })
+      });
+    }
+    const conversation = await communicationRequest<Conversation>(user, `/contacts/${encodeURIComponent(contact.id)}/conversation`, { method: "POST" });
+    const body = leadgenMessageTemplate(String(product.whatsapp_first_message || ""), product, candidate).slice(0, 4000);
+    const message = await communicationRequest<Message>(user, `/conversations/${encodeURIComponent(conversation.id)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ accountId: account.id, clientMessageId: requestId, body })
+    });
+    await recordProspectTouchpoint(store, {
+      candidate,
+      actorId: user.id,
+      channel: "whatsapp",
+      direction: "outbound",
+      contactValue: eligibility.recipient,
+      content: body,
+      requestId,
+      occurredAt: message.createdAt || new Date().toISOString(),
+      messageId: message.id
+    });
+    await persistCandidateChanges(store, [candidate]);
+    return true;
+  }
+  return false;
+}
+
+async function runLeadgenAutomatedOutreach() {
+  if (leadgenOutreachBusy) return;
+  leadgenOutreachBusy = true;
+  try {
+    const snapshot = await catalogAutomationSnapshot();
+    const store = getStore();
+    for (const product of snapshot.products.filter((item) => item.status === "active")) {
+      const marker = leadgenAutomationMarker(String(product.product_id));
+      const campaign = store.prospectCampaigns
+        .filter((item) => item.name.startsWith(marker) && item.status === "active")
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+      if (!campaign) continue;
+      const runs = store.prospectSearchRuns
+        .filter((item) => item.campaignId === campaign.id && ["succeeded", "succeeded_empty", "partial_success"].includes(item.status))
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      if (!runs.length) continue;
+      const max = Math.max(1, Math.min(5, Number(product.max_new_reach_per_cycle || 5)));
+      const automated = store.prospectTouchpoints
+        .filter((item) => item.requestId.startsWith(`leadgen-auto:${product.product_id}:`) && item.direction === "outbound")
+        .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+      const last = automated[0];
+      for (const run of runs) {
+        const user = store.users.find((item) => item.id === run.ownerId && item.teamId === run.teamId && item.status === "active");
+        if (!user) continue;
+        const candidateIds = [...new Set((store.prospectCandidateProcessingStates || [])
+          .filter((item) => item.runId === run.id && item.status === "completed" && item.candidateId)
+          .map((item) => item.candidateId!))];
+        const sentForRun = automated.filter((item) => candidateIds.includes(item.prospectCandidateId)).length;
+        if (sentForRun >= max) continue;
+        const contactedProspects = new Set(store.prospectTouchpoints
+          .filter((item) => item.teamId === user.teamId)
+          .map((item) => item.tenantProspectId)
+          .filter(Boolean));
+        const next = candidateIds
+          .map((id) => store.websiteOpportunities.find((item) => item.id === id && item.ownerId === user.id && item.teamId === user.teamId))
+          .filter((item): item is WebsiteOpportunity => Boolean(item))
+          .find((candidate) =>
+            currentApprovedProspectDecision(store, candidate)
+            && !contactedProspects.has(candidate.tenantProspectId)
+          );
+        if (!next) continue;
+        if (last && Date.now() < new Date(last.occurredAt).getTime() + leadgenRandomGapMs(product, next.id)) continue;
+        try {
+          if (await sendLeadgenApprovedCandidate({ product, candidate: next, user: publicUser(user) })) return;
+        } catch (error) {
+          console.error(`Tuohang automated first contact blocked for ${product.product_id}/${next.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+  } finally {
+    leadgenOutreachBusy = false;
+  }
+}
+
+function startLeadgenAutomatedOutreachRunner() {
+  if (leadgenOutreachTimer) return;
+  void runLeadgenAutomatedOutreach();
+  leadgenOutreachTimer = setInterval(() => void runLeadgenAutomatedOutreach(), Math.max(5_000, Number(process.env.LEADGEN_OUTREACH_POLL_MS || 15_000)));
+  leadgenOutreachTimer.unref?.();
+}
+
+async function reconcileEnabledLeadgenProducts() {
+  const ownerEmail = localDesktopUserEmail();
+  const owner = getStore().users.find((item) => item.status === "active" && item.email.toLowerCase() === ownerEmail);
+  if (!owner) return;
+  const user = publicUser(owner);
+  const snapshot = await catalogAutomationSnapshot();
+  for (const product of snapshot.products.filter((item) => item.status === "active")) {
+    const readiness = await leadgenExecutionReadiness(user, product);
+    if (!readiness.ready) {
+      console.warn(`Tuohang automation waiting for ${product.product_id}: ${readiness.missing.join("; ")}`);
+      continue;
+    }
+    try {
+      await ensureLeadgenProductAutomation({
+        store: getStore(),
+        user,
+        product,
+        launchNow: false,
+        onRunCreated: () => activeProspectWorkerService?.synchronize()
+      });
+    } catch (error) {
+      console.error(`Tuohang automation reconcile failed for ${product.product_id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+app.get("/api/leadgen-catalog", asyncRoute(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json(await withProductLineEntitlement(await catalogView()));
+  res.json(await leadgenCatalogResponse(req.user!));
 }));
 app.post("/api/leadgen-catalog/products", asyncRoute(async (req, res) => {
+  const before = await catalogAutomationSnapshot();
+  const previous = typeof req.body?.product_id === "string"
+    ? before.products.find((item) => item.product_id === req.body.product_id)
+    : undefined;
   const requestedIds = req.body?.crm_product_ids;
   if (Array.isArray(requestedIds) && requestedIds.some(id => !getStore().products.some(p => p.id === id && canSeeOwner(req.user!, p.ownerId, p.teamId)))) {
     res.status(400).json({ message: "关联的产品库条目不存在或不属于当前账号" }); return;
@@ -16235,13 +16515,35 @@ app.post("/api/leadgen-catalog/products", asyncRoute(async (req, res) => {
   const linkedFacts = getStore().products.filter(p => Array.isArray(requestedIds) && requestedIds.includes(p.id) && canSeeOwner(req.user!, p.ownerId, p.teamId))
     .map(p => ({ id: p.id, name: p.nameZh, name_en: p.nameEn, model: p.model, description: p.descriptionZh, description_en: p.descriptionEn, keywords: p.tags,
       manufacturer_name: p.manufacturerName, manufacturer_website: p.manufacturerWebsite, snapshot_at: new Date().toISOString() }));
-  const view = await saveProduct(req.body, req.user!.id, undefined, linkedFacts, licenseRequired() ? authorizeProductLine : undefined);
-  res.json(await withProductLineEntitlement(view));
+  if (req.body?.status === "active") {
+    const readiness = await leadgenExecutionReadiness(req.user!, req.body);
+    if (!readiness.ready) throw new CatalogError(`暂不能启用自动开发：${readiness.missing.join("；")}`, 422);
+  }
+  let saved = await saveProduct(req.body, req.user!.id, undefined, linkedFacts, licenseRequired() ? authorizeProductLine : undefined);
+  const snapshot = await catalogAutomationSnapshot();
+  const product = snapshot.products.find((item) => item.product_id === saved.saved_product_id);
+  if (!product) throw new CatalogError("产品保存后回读失败，未创建自动任务", 500);
+  try {
+    await ensureLeadgenProductAutomation({
+      store: getStore(),
+      user: req.user!,
+      product,
+      launchNow: product.status === "active" && previous?.status !== "active",
+      onRunCreated: () => activeProspectWorkerService?.synchronize()
+    });
+  } catch (error) {
+    if (product.status === "active") {
+      saved = await saveProduct({ ...req.body, product_id: product.product_id, revision: saved.revision, status: "paused" }, req.user!.id, undefined, linkedFacts);
+    }
+    throw new CatalogError(`正式自动任务创建失败，产品已保持暂停：${error instanceof Error ? error.message : String(error)}`, 422);
+  }
+  res.json({ ...(await leadgenCatalogResponse(req.user!)), saved_product_id: saved.saved_product_id });
 }));
 app.post("/api/leadgen-catalog/products/:id/materials", express.raw({ type: "application/octet-stream", limit: "30mb" }), asyncRoute(async (req, res) => {
   if (!Buffer.isBuffer(req.body)) { res.status(400).json({ message: "请选择文件上传" }); return; }
   let name: string; try { name = decodeURIComponent(req.get("x-file-name") || ""); } catch { throw new CatalogError("文件名编码无效"); }
-  res.json(await withProductLineEntitlement(await uploadMaterial(String(req.params.id), req.get("x-catalog-revision") || "", name, req.body)));
+  await uploadMaterial(String(req.params.id), req.get("x-catalog-revision") || "", name, req.body);
+  res.json(await leadgenCatalogResponse(req.user!));
 }));
 app.get("/api/leadgen-catalog/products/:id/materials/:key", asyncRoute(async (req, res) => {
   const file = await materialFile(String(req.params.id), String(req.params.key));
@@ -16250,7 +16552,8 @@ app.get("/api/leadgen-catalog/products/:id/materials/:key", asyncRoute(async (re
 }));
 app.post("/api/leadgen-catalog/products/:id/materials/:key/unbind", asyncRoute(async (req, res) => {
   const { revision } = z.object({ revision: z.string().min(1) }).parse(req.body);
-  res.json(await withProductLineEntitlement(await unbindMaterial(String(req.params.id), String(req.params.key), revision)));
+  await unbindMaterial(String(req.params.id), String(req.params.key), revision);
+  res.json(await leadgenCatalogResponse(req.user!));
 }));
 app.use("/api/leadgen-catalog", (error: unknown, _req: Request, res: Response, next: NextFunction) => {
   if (error instanceof CatalogError) { res.status(error.status).json({ message: error.message }); return; }
@@ -22032,6 +22335,7 @@ async function startServer() {
       });
   try {
     await prospectScheduler?.start();
+    await reconcileEnabledLeadgenProducts();
   } catch (error) {
     activeProspectWorkerService = null;
     await prospectWorkerService?.stop();
@@ -22083,6 +22387,7 @@ async function startServer() {
   try {
     await outreachSequenceRunner.start();
     activeOutreachSequenceRunner = outreachSequenceRunner;
+    startLeadgenAutomatedOutreachRunner();
   } catch (error) {
     superSearchRunner.stop();
     await prospectScheduler?.stop();

@@ -184,6 +184,7 @@ interface PlatformTenant {
   seatLimit: number;
   memberCount: number;
   activeMemberCount: number;
+  activeSalesSeatCount: number;
   authorizationRevision: number;
   trialExpiresAt: string;
   createdAt: string;
@@ -7174,7 +7175,7 @@ function platformTenantRows(items = platformTenants.slice(0, 12)) {
   return items.map((tenant) => `<tr>
     <td><div class="platform-cell-main"><b>${escapeHtml(tenant.name)}</b><small>${escapeHtml(tenant.code)} · ${escapeHtml(tenant.id)}</small></div></td>
     <td><span class="platform-status ${escapeHtml(tenant.status)}">${escapeHtml(platformStatusLabel(tenant.status))}</span></td>
-    <td>${escapeHtml(tenant.planCode)}</td><td>${tenant.activeMemberCount} / ${tenant.seatLimit}</td>
+    <td>${escapeHtml(tenant.planCode)}</td><td>${tenant.activeSalesSeatCount} / ${tenant.seatLimit}</td>
     <td>${tenant.authorizationRevision}</td><td>${escapeHtml(formatTime(tenant.createdAt))}</td>
     <td><div class="platform-actions">${tenant.activeMemberCount === 0 && hasIamCapability("platform.tenant.admin.bootstrap")
       ? `<button class="platform-command primary" type="button" data-platform-bootstrap-admin data-tenant-id="${escapeHtml(tenant.id)}">设置管理员</button>` : ""}${tenant.status === "suspended"
@@ -7190,13 +7191,13 @@ function renderPlatformOverview() {
     ${platformMetric("启用成员", metrics.activeMemberCount || 0)}${platformMetric("待批支持", metrics.pendingSupportCount || 0)}${platformMetric("今日审计", metrics.todayAuditCount || 0)}
   </div>
   <section class="platform-section"><div class="platform-section-head"><h2>公司运行概况</h2><button class="platform-command" type="button" data-platform-open-tab="tenants">查看全部公司</button></div>
-    <div class="platform-table-wrap"><table class="platform-table"><thead><tr><th>公司</th><th>状态</th><th>套餐</th><th>启用成员 / 席位</th><th>授权版本</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${platformTenantRows() || `<tr><td colspan="7" class="platform-empty">暂无公司</td></tr>`}</tbody></table></div>
+    <div class="platform-table-wrap"><table class="platform-table"><thead><tr><th>公司</th><th>状态</th><th>套餐</th><th>业务员 / 席位</th><th>授权版本</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${platformTenantRows() || `<tr><td colspan="7" class="platform-empty">暂无公司</td></tr>`}</tbody></table></div>
   </section>`;
 }
 
 function renderPlatformTenants() {
   return `<section class="platform-section" style="margin-top:0"><div class="platform-section-head"><h2>公司管理</h2><div class="platform-actions"><span class="platform-status active">${platformTenants.length} 家公司</span>${hasIamCapability("platform.tenant.create") ? `<button class="platform-command primary" type="button" data-platform-create-tenant>创建公司</button>` : ""}</div></div>
-    <div class="platform-table-wrap"><table class="platform-table"><thead><tr><th>公司</th><th>状态</th><th>套餐</th><th>启用成员 / 席位</th><th>授权版本</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${platformTenantRows(platformTenants) || `<tr><td colspan="7" class="platform-empty">暂无公司</td></tr>`}</tbody></table></div>
+    <div class="platform-table-wrap"><table class="platform-table"><thead><tr><th>公司</th><th>状态</th><th>套餐</th><th>业务员 / 席位</th><th>授权版本</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${platformTenantRows(platformTenants) || `<tr><td colspan="7" class="platform-empty">暂无公司</td></tr>`}</tbody></table></div>
   </section>`;
 }
 
@@ -7698,8 +7699,8 @@ async function runPlatformMutation(action: () => Promise<unknown>, successMessag
 }
 
 function openPlatformTenantCreator() {
-  openModal("创建公司", `<div class="form-grid"><div class="form-field full"><label>公司名称</label><input id="platformTenantName" maxlength="200"></div><div class="form-field"><label>公司编码</label><input id="platformTenantCode" maxlength="64" placeholder="例如 acme-trading"></div><div class="form-field"><label>席位上限</label><input id="platformTenantSeats" type="number" min="1" max="10000" value="50"></div><div class="form-field full"><label>开通原因</label><textarea id="platformTenantReason" maxlength="500">公测公司开通</textarea></div></div>`, `<button class="btn" data-modal-close>取消</button><button class="btn primary" id="platformTenantSave">创建</button>`);
-  qs("#platformTenantSave")?.addEventListener("click", () => void runPlatformMutation(() => api("/api/platform/v1/tenants", { method: "POST", body: JSON.stringify({ name: qs<HTMLInputElement>("#platformTenantName")?.value.trim(), code: qs<HTMLInputElement>("#platformTenantCode")?.value.trim(), seatLimit: Number(qs<HTMLInputElement>("#platformTenantSeats")?.value || 50), reason: qs<HTMLTextAreaElement>("#platformTenantReason")?.value.trim() }) }), "公司已创建"));
+  openModal("创建公司", `<div class="form-grid"><div class="form-field full"><label>公司名称</label><input id="platformTenantName" maxlength="200"></div><div class="form-field"><label>公司编码</label><input id="platformTenantCode" maxlength="64" placeholder="例如 acme-trading"></div><div class="form-field"><label>业务员席位（老板不占）</label><input id="platformTenantSeats" type="number" min="1" max="100" value="1"></div><div class="form-field full"><label>开通原因</label><textarea id="platformTenantReason" maxlength="500">公测公司开通</textarea></div></div>`, `<button class="btn" data-modal-close>取消</button><button class="btn primary" id="platformTenantSave">创建</button>`);
+  qs("#platformTenantSave")?.addEventListener("click", () => void runPlatformMutation(() => api("/api/platform/v1/tenants", { method: "POST", body: JSON.stringify({ name: qs<HTMLInputElement>("#platformTenantName")?.value.trim(), code: qs<HTMLInputElement>("#platformTenantCode")?.value.trim(), seatLimit: Number(qs<HTMLInputElement>("#platformTenantSeats")?.value || 1), reason: qs<HTMLTextAreaElement>("#platformTenantReason")?.value.trim() }) }), "公司已创建"));
 }
 
 function openPlatformTenantAdminCreator(tenantId: string) {

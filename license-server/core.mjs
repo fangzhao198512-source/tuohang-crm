@@ -18,6 +18,13 @@ function entitlementProductLineLimit(value, fallback = 1) {
   }
   return limit;
 }
+function entitlementSalesSeatLimit(value, fallback = 1) {
+  const limit = value === undefined ? fallback : value;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    fail('SALES_SEAT_LIMIT_INVALID', '业务员席位额度必须是 1 至 100 的整数');
+  }
+  return limit;
+}
 export const generateKeys = () => generateKeyPairSync('ed25519', {
   publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
 });
@@ -67,6 +74,7 @@ export class Authority {
     const { activationHash, consumedActivationHash, deviceKey, ...safe } = item;
     const now = this.now();
     return { ...safe, notes: item.notes ?? '', productLineLimit: entitlementProductLineLimit(item.productLineLimit),
+      salesSeatLimit: entitlementSalesSeatLimit(item.salesSeatLimit),
       status: item.suspended ? 'suspended' : Date.parse(item.expiresAt) <= now ? 'expired' : item.deviceHash ? 'active' : 'unbound',
       remainingDays: Math.max(0, Math.ceil((Date.parse(item.expiresAt) - now) / DAY)) };
   }
@@ -97,7 +105,8 @@ export class Authority {
       if (!name) fail('NAME_REQUIRED', '请填写朋友或公司名称');
       const notes = input.notes === undefined ? '' : licenseNotes(input.notes);
       const productLineLimit = entitlementProductLineLimit(input.productLineLimit);
-      item = { id: randomUUID(), productId: PRODUCT_ID, name, notes, productLineLimit,
+      const salesSeatLimit = entitlementSalesSeatLimit(input.salesSeatLimit);
+      item = { id: randomUUID(), productId: PRODUCT_ID, name, notes, productLineLimit, salesSeatLimit,
         expiresAt: new Date(now + days * DAY).toISOString(), suspended: false,
         deviceHash: '', deviceKey: '', activationHash: '', consumedActivationHash: '', revision: 1, createdAt: at, updatedAt: at };
       state.licenses.push(item);
@@ -109,6 +118,7 @@ export class Authority {
       else if (operation === 'resume') item.suspended = false; // Never grants more days.
       else if (operation === 'notes') item.notes = licenseNotes(input.notes);
       else if (operation === 'product-lines') item.productLineLimit = entitlementProductLineLimit(input.productLineLimit);
+      else if (operation === 'sales-seats') item.salesSeatLimit = entitlementSalesSeatLimit(input.salesSeatLimit);
       else if (operation !== 'rebind') fail('ACTION_INVALID', '不支持此操作');
       item.revision += 1;
       item.updatedAt = at;
@@ -142,7 +152,8 @@ export class Authority {
     if (item.consumedActivationHash === activationHash) {
       if (item.deviceHash !== proof.deviceHash || item.deviceKey !== publicKey) fail('ACTIVATION_INVALID', '激活码无效或已使用，请联系授权管理员', 403);
       return signedEnvelope({ productId: PRODUCT_ID, licenseId: item.id, deviceHash: item.deviceHash, deviceKey: publicKey,
-        expiresAt: item.expiresAt, productLineLimit: entitlementProductLineLimit(item.productLineLimit) }, this.keys.privateKey);
+        expiresAt: item.expiresAt, productLineLimit: entitlementProductLineLimit(item.productLineLimit),
+        salesSeatLimit: entitlementSalesSeatLimit(item.salesSeatLimit) }, this.keys.privateKey);
     }
     item.deviceHash = proof.deviceHash; item.deviceKey = publicKey;
     item.consumedActivationHash = item.activationHash; item.activationHash = '';
@@ -150,7 +161,8 @@ export class Authority {
     state.audit.push({ id: randomUUID(), operation: 'activate', licenseId: item.id, at: item.updatedAt, deviceHash: item.deviceHash });
     this.store.commit(state);
     return signedEnvelope({ productId: PRODUCT_ID, licenseId: item.id, deviceHash: item.deviceHash, deviceKey: publicKey,
-      expiresAt: item.expiresAt, productLineLimit: entitlementProductLineLimit(item.productLineLimit) }, this.keys.privateKey);
+      expiresAt: item.expiresAt, productLineLimit: entitlementProductLineLimit(item.productLineLimit),
+      salesSeatLimit: entitlementSalesSeatLimit(item.salesSeatLimit) }, this.keys.privateKey);
   }
   requireActive(item) {
     if (item.suspended) fail('LICENSE_SUSPENDED', '拓航授权已暂停，请联系授权管理员', 403);
@@ -166,6 +178,7 @@ export class Authority {
       || !['crm.write', 'prospect', 'ai', 'runner', 'outreach', 'integration', 'status'].includes(proof.operation)) fail('PERMIT_INVALID', '授权请求无效', 403);
     const now = this.now();
     return signedEnvelope({ ...proof, productId: PRODUCT_ID, productLineLimit: entitlementProductLineLimit(item.productLineLimit),
+      salesSeatLimit: entitlementSalesSeatLimit(item.salesSeatLimit),
       revision: item.revision, serverTime: new Date(now).toISOString(),
       expiresAt: item.expiresAt, validUntil: new Date(Math.min(now + 15000, Date.parse(item.expiresAt))).toISOString() }, this.keys.privateKey);
   }

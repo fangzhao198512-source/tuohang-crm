@@ -15,7 +15,10 @@ export function requiresPaidRequest(method: string, path: string) {
 }
 export function licenseGate(req: Request, res: Response, next: NextFunction) {
   if (!licenseRequired() || !requiresPaidRequest(req.method, req.originalUrl.split("?")[0]!)) return next();
-  void requireLicense("crm.write").then(() => next(), error => {
+  void requireLicense("crm.write").then((permit) => {
+    res.locals.licensePermit = permit;
+    next();
+  }, error => {
     res.status(error instanceof LicenseError ? error.status : 503).json({
       code: error instanceof LicenseError ? error.code : "LICENSE_CHECK_FAILED",
       message: error instanceof LicenseError ? error.message : "授权核验失败，请稍后重试"

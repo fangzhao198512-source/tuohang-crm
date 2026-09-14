@@ -16,12 +16,17 @@ export const productInput = z.object({
   revision: z.string().min(1),
   company_name: text, display_name: text, brand: text, website: text,
   description: text, keywords: z.array(text).max(40), target_roles: z.array(text).max(20),
+  target_markets: z.array(text).max(40).default([]),
   crm_product_ids: z.array(z.string().max(100)).max(50),
   max_new_reach_per_cycle: z.number().int().min(1).max(5),
+  schedule_frequency: z.enum(["hourly", "daily", "weekly"]).default("hourly"),
   whatsapp_auto_first_message: z.boolean(),
   whatsapp_first_message: z.string().trim().max(4000),
   whatsapp_delay_min_minutes: z.number().int().min(2).max(60),
   whatsapp_delay_max_minutes: z.number().int().min(3).max(120),
+  email_auto_first_message: z.boolean().default(false),
+  email_subject: z.string().trim().max(200).default(""),
+  email_first_message: z.string().trim().max(6000).default(""),
   status: z.enum(["draft", "active", "paused"]),
   handoff_to: text, primary_contact_note: text
 }).strict();
@@ -68,6 +73,7 @@ export async function eligibility(p: Item) {
   if (!p.display_name || p.display_name === "待配置") missing.push("产品名称");
   if (!p.brand) missing.push("对外品牌");
   if (!p.target_roles?.length) missing.push("目标客户角色");
+  if (!(p.target_markets?.length || p.priority_countries?.length)) missing.push("目标市场");
   const validWebsite = p.website && /^https?:\/\//i.test(p.website);
   const files = await materialViews(p);
   if (!validWebsite && !files.some(f => f.available && !f.directory)) missing.push("官网或可用产品资料");
@@ -75,12 +81,15 @@ export async function eligibility(p: Item) {
   if (p.whatsapp_auto_first_message && !String(p.whatsapp_first_message || "").trim()) {
     missing.push("WhatsApp 首条开发信");
   }
+  if (p.email_auto_first_message && !String(p.email_subject || "").trim()) missing.push("邮件主题");
+  if (p.email_auto_first_message && !String(p.email_first_message || "").trim()) missing.push("邮件首封正文");
+  if (!p.whatsapp_auto_first_message && !p.email_auto_first_message) missing.push("至少一个自动首触达渠道");
   const delayMin = Number(p.whatsapp_delay_min_minutes ?? 5);
   const delayMax = Number(p.whatsapp_delay_max_minutes ?? 15);
   if (delayMax < delayMin) missing.push("WhatsApp 随机间隔范围");
   return missing;
 }
-export async function catalogView(root = catalogRoot()) {
+export async function catalogView(root = catalogRoot(), actualRuntime?: Item) {
   const current = await readCatalog(root);
   let runtime: Item = {};
   try { runtime = JSON.parse(await readFile(path.join(root, "leadgen_state.json"), "utf8")); } catch { /* no completed run yet */ }
@@ -95,9 +104,21 @@ export async function catalogView(root = catalogRoot()) {
     } = p;
     return { ...publicProduct, company_name: p.company_name || p.legal_entity || p.brand || "", files: await materialViews(p), missing: await eligibility(p) };
   }));
+  const effectiveRuntime = actualRuntime || runtime;
   return { revision: current.revision, products, engine: { rotation_mode: current.data.engine.rotation_mode, products_per_cycle: current.data.engine.products_per_cycle },
-    runtime: { last_run_ts: runtime.last_run_ts || null, last_run_status: runtime.last_run_status || null, next_product_id: runtime.next_product_id || null, last_cycle: runtime.last_cycle || null, product_cycles: runtime.product_cycles || {} },
-    schedule_note: "由本机 Codex 每小时任务读取；启用表示加入轮转，不代表正在执行或已经发送。关闭电脑或调度不可用时无法保证执行。" };
+    runtime: { last_run_ts: effectiveRuntime.last_run_ts || null, last_run_status: effectiveRuntime.last_run_status || null, next_product_id: effectiveRuntime.next_product_id || null, last_cycle: effectiveRuntime.last_cycle || null, product_cycles: effectiveRuntime.product_cycles || {} },
+    schedule_note: actualRuntime
+      ? "已接入拓航内置正式调度：启用后先创建首轮任务，再按所选频率续跑；仅真实运行、候选和渠道回执会计入结果。关闭电脑时不会执行。"
+      : "尚未接入当前 CRM 正式调度；启用不代表正在执行或已经发送。" };
+}
+
+export async function catalogAutomationSnapshot(root = catalogRoot()) {
+  const current = await readCatalog(root);
+  return {
+    revision: current.revision,
+    engine: structuredClone(current.data.engine || {}),
+    products: current.data.products.map((product) => structuredClone(product))
+  };
 }
 // A cross-process lock + revision prevent lost updates and double-click duplicates.
 async function mutate<T>(root: string, expected: string, fn: (data: Catalog) => Promise<T>) {

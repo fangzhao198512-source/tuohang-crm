@@ -9,9 +9,10 @@ import {
   type IamScopeMode
 } from "./iam-foundation.js";
 import { loadIamCapabilitySnapshot, type IamCapabilitySnapshot } from "./iam-capabilities.js";
+import { assertSalesSeatCapacity, legacyRoleForIamRoleCode, normalizeSalesSeatLimit, roleUsesSalesSeat } from "../sales-seat-policy.js";
 
 type Queryable = mysql.Pool | mysql.PoolConnection;
-type AuditContext = { requestId?: string; ip?: string; reason?: string; ticketNo?: string };
+type AuditContext = { requestId?: string; ip?: string; reason?: string; ticketNo?: string; salesSeatLimit?: number };
 type Mutation = "member.create" | "member.update" | "organization.create" | "organization.update" | "organization.assign" |
   "role.create" | "role.clone" | "role.update" | "role.disable" | "role.permissions.replace" |
   "member.roles.replace" | "member.grants.create" | "member.grants.revoke";
@@ -299,9 +300,19 @@ export function createIamManagementService(pool: mysql.Pool): IamManagementServi
           const name = String(payload.name || "").trim(); const email = String(payload.email || "").trim().toLowerCase(); const password = String(payload.password || ""); const roleId = String(payload.roleId || "");
           if (!name || !email || password.length < 8 || !roleId) throw Object.assign(new Error("成员姓名、邮箱、密码和角色不能为空"), { status: 400 });
           const role = one<any>((await connection.query(`SELECT id, code, status FROM roles WHERE tenant_id = ? AND id = ? AND status = 'active'`, [tenantId, roleId]))[0]); if (!role) throw Object.assign(new Error("角色不存在或已停用"), { status: 400 });
+          const tenant = one<any>((await connection.query(`SELECT id, seat_limit FROM tenants WHERE id = ? FOR UPDATE`, [tenantId]))[0]);
+          if (!tenant) throw Object.assign(new Error("公司不存在"), { status: 404 });
+          const legacyRole = legacyRoleForIamRoleCode(String(role.code || ""));
+          if (legacyRole === "admin") {
+            const activeOwner = one<{ count: number }>((await connection.query(`SELECT COUNT(*) AS count FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.tenant_id = ? AND tm.status = 'active' AND u.role = 'admin'`, [tenantId]))[0]);
+            if (Number(activeOwner?.count || 0) >= 1) throw Object.assign(new Error("该公司已存在老板管理账号"), { status: 409, code: "OWNER_ACCOUNT_LIMIT_REACHED" });
+          } else {
+            const activeSales = one<{ count: number }>((await connection.query(`SELECT COUNT(*) AS count FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.tenant_id = ? AND tm.status = 'active' AND u.role IN ('sales', 'manager')`, [tenantId]))[0]);
+            const seatLimit = normalizeSalesSeatLimit(context.salesSeatLimit, normalizeSalesSeatLimit(tenant.seat_limit));
+            assertSalesSeatCapacity(Number(activeSales?.count || 0), seatLimit, legacyRole);
+          }
           const [existing] = await connection.query(`SELECT id FROM users WHERE email = ? LIMIT 1`, [email]); if (one(existing)) throw Object.assign(new Error("邮箱已被使用"), { status: 409 });
           const userId = id("user"); const membershipId = id("mem"); const root = one<any>((await connection.query(`SELECT id FROM organization_units WHERE tenant_id = ? AND unit_type = 'company' LIMIT 1`, [tenantId]))[0]);
-          const legacyRole = ["sales", "manager", "admin"].includes(role.code) ? role.code : "sales";
           await connection.query(`INSERT INTO users (id, name, email, password_hash, role, team_id, avatar, status, auth_version) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1)`, [userId, name, email, await hashPassword(password), legacyRole, tenantId, name.slice(0, 2).toUpperCase()]);
           await connection.query(`INSERT INTO tenant_memberships (id, tenant_id, user_id, status, primary_org_unit_id, membership_auth_version, joined_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, 1, NOW(3), NOW(3), NOW(3))`, [membershipId, tenantId, userId, root?.id || null]);
           if (root?.id) await connection.query(`INSERT INTO organization_memberships (id, tenant_id, membership_id, org_unit_id, relation_type, created_by, created_at) VALUES (?, ?, ?, ?, 'primary', ?, NOW(3))`, [id("om"), tenantId, membershipId, root.id, actor.id]);
@@ -309,11 +320,23 @@ export function createIamManagementService(pool: mysql.Pool): IamManagementServi
           affected.push(membershipId); targetType = "membership"; targetId = membershipId; after = { userId, membershipId, name, email, roleId };
         } else if (operation === "member.update") {
           const userId = String(payload.userId || "");
-          const membership = one<any>((await connection.query(`SELECT tm.*, u.status AS user_status FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.tenant_id = ? AND tm.user_id = ? LIMIT 1`, [tenantId, userId]))[0]);
+          const membership = one<any>((await connection.query(`SELECT tm.*, u.status AS user_status, u.role AS user_role FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.tenant_id = ? AND tm.user_id = ? LIMIT 1`, [tenantId, userId]))[0]);
           if (!membership) throw Object.assign(new Error("成员不存在或不属于当前公司"), { status: 404 });
           before = { status: membership.status, primaryOrgUnitId: membership.primary_org_unit_id };
           const status = payload.status === undefined ? membership.status : (payload.status === "active" ? "active" : "suspended");
           const orgUnitId = payload.organizationUnitId === undefined ? membership.primary_org_unit_id : String(payload.organizationUnitId || "");
+          if (membership.status !== "active" && status === "active") {
+            const tenant = one<any>((await connection.query(`SELECT id, seat_limit FROM tenants WHERE id = ? FOR UPDATE`, [tenantId]))[0]);
+            if (!tenant) throw Object.assign(new Error("公司不存在"), { status: 404 });
+            if (membership.user_role === "admin") {
+              const activeOwner = one<{ count: number }>((await connection.query(`SELECT COUNT(*) AS count FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.tenant_id = ? AND tm.status = 'active' AND u.role = 'admin' AND tm.id <> ?`, [tenantId, membership.id]))[0]);
+              if (Number(activeOwner?.count || 0) >= 1) throw Object.assign(new Error("该公司已存在启用中的老板管理账号"), { status: 409, code: "OWNER_ACCOUNT_LIMIT_REACHED" });
+            } else if (roleUsesSalesSeat(membership.user_role)) {
+              const activeSales = one<{ count: number }>((await connection.query(`SELECT COUNT(*) AS count FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.tenant_id = ? AND tm.status = 'active' AND u.role IN ('sales', 'manager') AND tm.id <> ?`, [tenantId, membership.id]))[0]);
+              const seatLimit = normalizeSalesSeatLimit(context.salesSeatLimit, normalizeSalesSeatLimit(tenant.seat_limit));
+              assertSalesSeatCapacity(Number(activeSales?.count || 0), seatLimit, membership.user_role);
+            }
+          }
           if (orgUnitId) { const org = one<any>((await connection.query(`SELECT id FROM organization_units WHERE tenant_id = ? AND id = ? AND status = 'active'`, [tenantId, orgUnitId]))[0]); if (!org) throw Object.assign(new Error("组织节点不存在或已停用"), { status: 400 }); }
           await connection.query(`UPDATE tenant_memberships SET status = ?, primary_org_unit_id = NULLIF(?, ''), membership_auth_version = membership_auth_version + 1, updated_at = NOW(3) WHERE tenant_id = ? AND id = ?`, [status, orgUnitId, tenantId, membership.id]);
           if (payload.organizationUnitId !== undefined) {

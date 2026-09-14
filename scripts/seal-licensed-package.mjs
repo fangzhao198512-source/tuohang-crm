@@ -64,7 +64,10 @@ const edition = {
   requiresLicense: true,
   authorityOrigin: origin,
   authorityKeyFingerprint,
+  ownerAccountLimit: 1,
+  defaultSalesSeatLimit: 1,
   defaultProductLineLimit: 1,
+  defaultChannelBundleLimit: 1,
   sealedAt: new Date().toISOString()
 };
 mkdirSync(path.join(target, 'runtime'), { recursive: true });
@@ -79,5 +82,6 @@ scan(target);
 const rows = files.filter(file => file.startsWith(app + path.sep) && file !== manifest).sort().map(file =>
   `${createHash('sha256').update(readFileSync(file)).digest('hex')}  ${path.relative(app, file).split(path.sep).join('/')}`);
 writeFileSync(manifest, rows.join('\n') + '\n');
-console.log(JSON.stringify({ ok: true, target, productId: edition.productId, defaultProductLineLimit: 1, authorityKeyFingerprint, sealedClients: clients.length, manifestFiles: rows.length,
+console.log(JSON.stringify({ ok: true, target, productId: edition.productId, ownerAccountLimit: 1, defaultSalesSeatLimit: 1,
+  defaultProductLineLimit: 1, defaultChannelBundleLimit: 1, authorityKeyFingerprint, sealedClients: clients.length, manifestFiles: rows.length,
   warning: '这是在线授权版本封装，不是防破解保证；必须继续完成 Windows 干净机安装、激活、到期、续期和更新降级测试，才可交付。' }));

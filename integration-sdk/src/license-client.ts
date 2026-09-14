@@ -28,6 +28,7 @@ export interface LicenseRuntimeStatus {
   expiresAt?: string;
   productLineLimit?: number;
   productLineUsed?: number;
+  salesSeatLimit?: number;
 }
 export class LicenseError extends Error {
   readonly status = 402;
@@ -113,15 +114,19 @@ export async function requestLicensePermit(config: LicenseClientConfig, operatio
   const permit = await post(config, "/api/permit", { productId: TUOHANG_PRODUCT_ID, licenseId: config.licenseId, proof }, dependencies.fetcher || fetch);
   const serverTime = Date.parse(permit.serverTime), expiresAt = Date.parse(permit.expiresAt), validUntil = Date.parse(permit.validUntil);
   const productLineLimit = Number(permit.productLineLimit);
+  // Servers deployed before seat licensing did not sign this field. Fail closed to the
+  // original one-seat entitlement until the authority is upgraded.
+  const salesSeatLimit = permit.salesSeatLimit === undefined ? 1 : Number(permit.salesSeatLimit);
   const elapsed = clock() - start;
   if (permit.productId !== TUOHANG_PRODUCT_ID || permit.licenseId !== config.licenseId || permit.deviceHash !== deviceHash || permit.nonce !== nonce || permit.operation !== operation
     || !Number.isFinite(serverTime) || !Number.isFinite(expiresAt) || !Number.isFinite(validUntil)
     || !Number.isInteger(productLineLimit) || productLineLimit < 1 || productLineLimit > 100
+    || !Number.isInteger(salesSeatLimit) || salesSeatLimit < 1 || salesSeatLimit > 100
     || validUntil <= serverTime || validUntil > expiresAt || validUntil - serverTime > 15000
     || elapsed < 0 || elapsed >= validUntil - serverTime) {
     throw new LicenseError("LICENSE_PERMIT_INVALID", "授权凭证无效或已失效，请重新操作");
   }
-  return { expiresAt: permit.expiresAt as string, serverTime: permit.serverTime as string, revision: permit.revision as number, productLineLimit };
+  return { expiresAt: permit.expiresAt as string, serverTime: permit.serverTime as string, revision: permit.revision as number, productLineLimit, salesSeatLimit };
 }
 
 interface ProductLineClaim { lineId: string; fingerprint: string; claimedAt: string }
@@ -191,7 +196,7 @@ export async function authorizeProductLine(lineId: string, fingerprint: string) 
   writeProductLineLedger(configPath, config, ledger);
   return { lineId, productLineUsed: ledger.claims.length, productLineLimit: permit.productLineLimit };
 }
-export async function requireLicense(operation: LicenseOperation): Promise<void> {
+export async function requireLicense(operation: LicenseOperation) {
   if (!licenseRequired()) return;
   const path = resolveLicenseConfigPath();
   if (!path) throw new LicenseError("LICENSE_NOT_ACTIVATED", "拓航尚未激活，请联系管理员取得授权");
@@ -203,7 +208,7 @@ export async function requireLicense(operation: LicenseOperation): Promise<void>
     config.authorityKey = LICENSED_AUTHORITY_KEY;
     config.serverUrl = LICENSED_SERVER_URL;
   }
-  await requestLicensePermit(config, operation);
+  return requestLicensePermit(config, operation);
 }
 function readPendingConfig(configPath: string, serverUrl: string, authorityKey: string): LicenseClientConfig | null {
   if (!existsSync(configPath)) return null;
@@ -265,7 +270,7 @@ export async function inspectLicenseStatus(): Promise<LicenseRuntimeStatus> {
     const ledger = readProductLineLedger(path, config);
     return { productId: TUOHANG_PRODUCT_ID, required: true, state: "active", canRead: true, canExport: true,
       canWrite: true, canOutbound: true, message: "拓航 CRM 授权有效", expiresAt: permit.expiresAt,
-      productLineLimit: permit.productLineLimit, productLineUsed: ledger.claims.length };
+      productLineLimit: permit.productLineLimit, productLineUsed: ledger.claims.length, salesSeatLimit: permit.salesSeatLimit };
   } catch (error) {
     const licenseError = error instanceof LicenseError ? error : new LicenseError("LICENSE_STATUS_FAILED", "拓航授权状态核验失败");
     return { productId: TUOHANG_PRODUCT_ID, required: true, state: statusForError(licenseError), canRead: true, canExport: true,

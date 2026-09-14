@@ -150,7 +150,7 @@ async function createTables(pool: mysql.Pool) {
     name VARCHAR(200) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'active',
     plan_code VARCHAR(40) NOT NULL DEFAULT 'beta',
-    seat_limit INT NOT NULL DEFAULT 50,
+    seat_limit INT NOT NULL DEFAULT 1,
     trial_expires_at DATETIME(3) NULL,
     data_region VARCHAR(40) NOT NULL DEFAULT '',
     timezone VARCHAR(80) NOT NULL DEFAULT 'Asia/Shanghai',
@@ -479,7 +479,7 @@ async function seedLegacyCompatibility(pool: mysql.Pool) {
   await pool.query(`INSERT INTO tenants
     (id, code, name, status, plan_code, seat_limit, timezone, locale, authz_revision, created_at, updated_at)
     SELECT DISTINCT u.team_id, u.team_id,
-      COALESCE(NULLIF(cp.company_name, ''), u.team_id), 'active', 'beta', 50,
+      COALESCE(NULLIF(cp.company_name, ''), u.team_id), 'active', 'beta', 1,
       'Asia/Shanghai', 'zh-CN', 1, NOW(3), NOW(3)
     FROM users u
     LEFT JOIN company_profiles cp ON cp.team_id = u.team_id

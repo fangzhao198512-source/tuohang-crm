@@ -234,7 +234,7 @@ async function createReadyCampaign(input: {
 
 async function createSchedule(input: {
   strategyId: string;
-  frequency: "daily" | "weekly" | "monthly";
+  frequency: "hourly" | "daily" | "weekly" | "monthly";
   now: Date;
   recurringCostApproved?: boolean;
 }) {
@@ -298,6 +298,14 @@ function exhaustRunStrategy(
 }
 
 try {
+  assert.equal(
+    nextProspectScheduleOccurrence(
+      "2026-01-01T10:15:00.000Z",
+      "hourly",
+      "UTC"
+    ),
+    "2026-01-01T11:15:00.000Z"
+  );
   assert.equal(
     nextProspectScheduleOccurrence(
       "2026-01-01T10:15:00.000Z",

@@ -33,6 +33,9 @@ try {
   const sealedResult = JSON.parse(seal('https://license.example.com/tuohang-license'));
   assert.equal(sealedResult.sealedClients, 1);
   assert.equal(sealedResult.defaultProductLineLimit, 1);
+  assert.equal(sealedResult.ownerAccountLimit, 1);
+  assert.equal(sealedResult.defaultSalesSeatLimit, 1);
+  assert.equal(sealedResult.defaultChannelBundleLimit, 1);
   const sealed = readFileSync(path.join(stage, client), 'utf8');
   assert.ok(sealed.includes('export const LICENSED_DISTRIBUTION = true;'));
   assert.ok(sealed.includes(JSON.stringify(key)));
@@ -50,6 +53,9 @@ try {
   assert.equal(edition.productId, 'tuohang');
   assert.equal(edition.requiresLicense, true);
   assert.equal(edition.defaultProductLineLimit, 1);
+  assert.equal(edition.ownerAccountLimit, 1);
+  assert.equal(edition.defaultSalesSeatLimit, 1);
+  assert.equal(edition.defaultChannelBundleLimit, 1);
   assert.ok(readFileSync(path.join(stage, 'app/PACKAGE-MANIFEST.sha256'), 'utf8').includes('EDITION.json'));
   assert.ok(readFileSync(path.join(stage, 'runtime/customer-distribution.json'), 'utf8').includes('authorityKeyFingerprint'));
   console.log('Licensed package tests passed: mandatory edition, pinned authority, clean-data rejection, no in-place resealing.');

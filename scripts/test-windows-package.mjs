@@ -133,7 +133,9 @@ try {
   const edition = JSON.parse(readFileSync(path.join(app, "EDITION.json"), "utf8"));
   const policy = JSON.parse(readFileSync(path.join(root, "runtime/customer-distribution.json"), "utf8"));
   for (const value of [edition, policy]) {
-    if (value.productId !== "tuohang" || value.edition !== "licensed" || value.requiresLicense !== true || value.defaultProductLineLimit !== 1) {
+    if (value.productId !== "tuohang" || value.edition !== "licensed" || value.requiresLicense !== true
+      || value.ownerAccountLimit !== 1 || value.defaultSalesSeatLimit !== 1
+      || value.defaultProductLineLimit !== 1 || value.defaultChannelBundleLimit !== 1) {
       throw new Error("商业版发行策略无效");
     }
   }
@@ -141,7 +143,9 @@ try {
     throw new Error("应用与运行时的授权签发方不一致");
   }
   const readme = readFileSync(path.join(root, "README-FIRST.txt"), "utf8");
-  if (!readme.includes("拓航 CRM") || !readme.includes("默认包含 1 条产品线") || !readme.includes("激活并启动流程") || /GoodJob CRM|学习娱乐管理/u.test(readme)) throw new Error("客户说明未完成拓航品牌隔离或一步式激活启动说明");
+  if (!readme.includes("拓航 CRM") || !readme.includes("1 个老板管理账号、1 个业务员席位和 1 条产品线")
+    || !readme.includes("1 个 Gmail 和 1 个 WhatsApp Web") || !readme.includes("激活并启动流程")
+    || /GoodJob CRM|学习娱乐管理/u.test(readme)) throw new Error("客户说明未完成拓航品牌隔离、套餐口径或一步式激活启动说明");
   const leaked = filesUnder(root).filter((file) => {
     const relative = path.relative(root, file).split(path.sep).join("/");
     const runtimeData = /^(?:data|app\/data|app\/backend\/data|app\/communication\/data|runtime\/data)(?:\/|$)/iu.test(relative);

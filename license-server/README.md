@@ -8,7 +8,8 @@
 - 开通 1–3650 天；未到期从原截止时间顺延，已到期从服务器当前时间起算。每天为连续 24 小时，统一保存 UTC。
 - 先人工确认到账，再提交天数。没有自动支付、支付回调、默认免费试用或自动续费。
 - 授权记录有独立的“朋友或公司名称”和“授权备注”：备注最多 1000 字，可在开通时填写、事后修改或清空，续期/暂停/换绑不覆盖。备注修改留有审计记录，不改变开通日期、到期时间和设备绑定，仅供管理员查看，不下发到朋友的激活回执或执行凭证。旧授权记录默认空备注。
-- 每条拓航授权默认只允许 1 条内部业务产品线；第 2 条及以上必须由管理员把 `productLineLimit` 调高。额度范围 1–100，变更要求当前 revision、原因和幂等操作编号，并写入前后值审计。旧授权记录缺少该字段时按 1 处理。这里的内部业务产品线额度与顶层授权产品 `tuohang`／`xuexi` 是两层概念，不能混用。
+- 每条拓航授权默认包含 1 个老板管理账号、1 个业务员席位和 1 条内部业务产品线。老板账号可亲自做业务，但不占业务员席位；销售经理和业务员账号都占业务员席位。第 2 个业务员或第 2 条产品线起，必须由管理员分别调高 `salesSeatLimit` 或 `productLineLimit`。两类额度范围均为 1–100，变更要求当前 revision、原因和幂等操作编号，并写入前后值审计；旧授权缺字段时均按 1 处理。
+- 默认只授权当前安装电脑上的 1 套公司发送通道（浏览器中当前登录的 Gmail 与 WhatsApp Web）。CRM 席位不会创建额外邮箱或 WhatsApp 登录；需要每位业务员使用独立发送身份时，应为其配置独立电脑或隔离浏览器配置，并另行开通发送工作站。
 - 一次性激活码，Ed25519 签名，设备密钥＋Windows MachineGuid/Linux machine-id 摘要绑定。换绑使旧电脑立即失去服务端授权；恢复暂停不会增加天数；延期不会自动解除暂停。
 - 每次功能检查都在线请求签名许可；不提供离线宽限期，不缓存成功许可。凭证绑定随机 nonce、操作和设备，客户端用单调时钟检查请求耗时，系统日期回拨不会增加服务器的授权时间。
 - 现有自用/开发环境保持原样。**朋友发行包必须封装为强制授权版本**，没有授权文件也不能回退为免费运行。
@@ -35,9 +36,10 @@
 ```text
 node license-server/admin.mjs <服务origin> <密码文件> list
 node license-server/admin.mjs <服务origin> <密码文件> new-request-id
-node license-server/admin.mjs <服务origin> <密码文件> create <朋友名称> <天数> <已确认到账的操作原因> <操作编号UUID> [授权备注]
+node license-server/admin.mjs <服务origin> <密码文件> create <朋友名称> <天数> <已确认到账的操作原因> <操作编号UUID> [授权备注] [产品线额度] [业务员席位]
 node license-server/admin.mjs <服务origin> <密码文件> notes <授权ID> <revision> <授权备注> <操作编号UUID>
 node license-server/admin.mjs <服务origin> <密码文件> product-lines <授权ID> <revision> <额度> <原因> <操作编号UUID>
+node license-server/admin.mjs <服务origin> <密码文件> sales-seats <授权ID> <revision> <额度> <原因> <操作编号UUID>
 node license-server/admin.mjs <服务origin> <密码文件> extend <授权ID> <revision> <天数> <备注> <操作编号UUID>
 node license-server/admin.mjs <服务origin> <密码文件> suspend <授权ID> <revision> 0 <原因> <操作编号UUID>
 node license-server/admin.mjs <服务origin> <密码文件> resume <授权ID> <revision> 0 <原因> <操作编号UUID>
@@ -47,7 +49,7 @@ node license-server/admin.mjs <服务origin> <密码文件> audit
 
 操作编号在同一次请求重试时必须相同，参数也保持相同；revision 从最新列表获取。开通与换绑只显示一次新激活码，审计和幂等记录不会保存明文。若回执丢失，先查列表/审计，不能再次增加天数；由管理员换绑重新签发激活码。换绑不重置到期时间。
 
-管理接口：创建授权可附加 `notes` 和 `productLineLimit`（省略时为 1）；`POST /api/licenses/:id/notes` 管理备注；`POST /api/licenses/:id/product-lines` 接收 `productLineLimit`、`revision`、`reason`、`requestId` 并调整业务产品线额度；`GET /api/licenses` 返回名称、开通日期、备注、额度和到期日期。操作原因 `reason` 只解释某次操作，不能代替长期保存的授权备注。
+管理接口：创建授权可附加 `notes`、`productLineLimit` 和 `salesSeatLimit`（两类额度省略时均为 1）；`POST /api/licenses/:id/notes` 管理备注；`POST /api/licenses/:id/product-lines` 调整业务产品线额度；`POST /api/licenses/:id/sales-seats` 调整业务员席位额度；`GET /api/licenses` 返回名称、开通日期、备注、两类额度和到期日期。额度变更均接收当前 `revision`、`reason`、`requestId`。操作原因 `reason` 只解释某次操作，不能代替长期保存的授权备注。
 
 待管理页面实现时，开通表单把“备注（选填）”放在“开通日期”旁；授权列表也同时显示“授权给谁／开通日期／备注／到期日期”，支持查看完整备注和单独编辑。备注示例（虚构）：`张先生，青岛某机械公司，朋友介绍，办公室电脑`。界面必须将备注作为纯文本显示，不执行其中的 HTML。这里记录的是已确认的界面要求，并非管理页面已经上线。
 

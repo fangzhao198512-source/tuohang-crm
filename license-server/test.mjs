@@ -25,7 +25,8 @@ function bind(f, created) {
   const receipt = f.authority.activate({ productId: PRODUCT_ID, activationCode: created.activationCode, deviceKey: device.publicKey, proof });
   const parsed = readEnvelope(receipt, f.keys.publicKey);
   return { ...device, productId: PRODUCT_ID, licenseId: parsed.licenseId, deviceHash,
-    activatedProductLineLimit: parsed.productLineLimit, authorityKey: f.keys.publicKey };
+    activatedProductLineLimit: parsed.productLineLimit, activatedSalesSeatLimit: parsed.salesSeatLimit,
+    authorityKey: f.keys.publicKey };
 }
 function permit(f, device, nonce = 'a'.repeat(32)) {
   return f.authority.permit({ productId: PRODUCT_ID, licenseId: device.licenseId,
@@ -81,6 +82,31 @@ test('业务产品线额度默认 1，可由管理员调整并进入审计和签
   delete f.store.state.licenses[0].productLineLimit;
   assert.equal(f.authority.list().licenses.find(item => item.id === device.licenseId).productLineLimit, 1);
   assert.equal(readEnvelope(permit(f, device), f.keys.publicKey).productLineLimit, 1);
+});
+test('默认包含 1 个免费老板账号和 1 个业务员席位；席位额度可审计调整且旧授权兼容为 1', () => {
+  const f = fixture();
+  const created = f.create();
+  assert.equal(created.license.salesSeatLimit, 1);
+  const device = bind(f, created);
+  assert.equal(device.activatedSalesSeatLimit, 1);
+  assert.equal(readEnvelope(permit(f, device), f.keys.publicKey).salesSeatLimit, 1);
+
+  const adjusted = f.mutate(device.licenseId, 'sales-seats', { salesSeatLimit: 3 });
+  assert.equal(adjusted.license.salesSeatLimit, 3);
+  assert.equal(f.store.state.audit.at(-1).operation, 'sales-seats');
+  assert.equal(f.store.state.audit.at(-1).before.salesSeatLimit, 1);
+  assert.equal(f.store.state.audit.at(-1).after.salesSeatLimit, 3);
+  assert.equal(readEnvelope(permit(f, device), f.keys.publicKey).salesSeatLimit, 3);
+
+  const snapshot = JSON.stringify(f.store.state);
+  for (const salesSeatLimit of [0, -1, 1.5, '2', 101, null]) {
+    assert.throws(() => f.mutate(device.licenseId, 'sales-seats', { salesSeatLimit }), /1 至 100/);
+    assert.equal(JSON.stringify(f.store.state), snapshot);
+  }
+
+  delete f.store.state.licenses[0].salesSeatLimit;
+  assert.equal(f.authority.list().licenses.find(item => item.id === device.licenseId).salesSeatLimit, 1);
+  assert.equal(readEnvelope(permit(f, device), f.keys.publicKey).salesSeatLimit, 1);
 });
 test('备注独立保存和修改；续期、暂停、换绑保留；不改变日期或设备', () => {
   const f = fixture();
@@ -177,14 +203,20 @@ test('HTTP 鉴权、跨站限制、激活码不泄露、客户端联网签名及
     assert.equal((await post(`/api/licenses/${created.license.id}/product-lines`, limitBody)).status, 401);
     const limited = await (await post(`/api/licenses/${created.license.id}/product-lines`, limitBody, token)).json();
     assert.equal(limited.license.productLineLimit, 2);
+    const seatsBody = { salesSeatLimit: 2, revision: limited.license.revision, reason: '客户增加第二个业务员席位', requestId: randomUUID() };
+    assert.equal((await post(`/api/licenses/${created.license.id}/sales-seats`, seatsBody)).status, 401);
+    const seated = await (await post(`/api/licenses/${created.license.id}/sales-seats`, seatsBody, token)).json();
+    assert.equal(seated.license.salesSeatLimit, 2);
     const listed = await (await fetch(base + '/api/licenses', { headers: { authorization: `Bearer ${token}` } })).json();
     assert.equal(listed.licenses[0].notes, notesBody.notes);
     assert.equal(listed.licenses[0].productLineLimit, 2);
+    assert.equal(listed.licenses[0].salesSeatLimit, 2);
     const duplicate = await (await post('/api/licenses', body, token)).json();
     assert.equal(duplicate.activationCode, undefined);
     const device = bind(f, created), config = { ...device, serverUrl: base };
     const valid = await requestLicensePermit(config, 'outreach', { deviceHash: device.deviceHash });
     assert.equal(valid.expiresAt, created.license.expiresAt);
+    assert.equal(valid.salesSeatLimit, 2);
     await assert.rejects(requestLicensePermit(config, 'outreach', { deviceHash: digest('other') }), /不属于/);
     await assert.rejects(requestLicensePermit(config, 'outreach', { deviceHash: device.deviceHash, fetcher: async () => { throw new Error('offline'); } }), /无法核验/);
     // An old signed result cannot be replayed for a new nonce/action.

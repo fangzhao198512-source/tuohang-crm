@@ -18,7 +18,7 @@ export const prospectScheduleIdSchema = z.string()
   .regex(new RegExp(`^psc_${uuidV4Pattern}$`, "i"));
 
 export const createProspectScheduleSchema = z.object({
-  frequency: z.enum(["daily", "weekly", "monthly"]),
+  frequency: z.enum(["hourly", "daily", "weekly", "monthly"]),
   timezone: z.string().trim().min(1).max(100).default("Asia/Shanghai"),
   recurringCostApproved: z.boolean().default(false)
 }).strict();
@@ -256,6 +256,9 @@ export function nextProspectScheduleOccurrence(
       "INVALID_SCHEDULE_TIME",
       "定时计划时间无效"
     );
+  }
+  if (frequency === "hourly") {
+    return new Date(source.getTime() + 60 * 60 * 1000).toISOString();
   }
   const parts = zonedParts(source, timezone);
   const local = new Date(Date.UTC(

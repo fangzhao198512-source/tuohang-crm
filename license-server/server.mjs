@@ -65,7 +65,7 @@ export function createAuthorityServer({ authority, adminSecret, origin, adminOri
       if (req.method === 'GET' && path === '/api/licenses') return send(res, 200, authority.list());
       if (req.method === 'GET' && path === '/api/audit') return send(res, 200, { events: authority.store.state.audit.slice(-300).reverse() });
       if (req.method === 'POST' && path === '/api/licenses') return send(res, 200, authority.mutate('create', '', body));
-      const match = path.match(/^\/api\/licenses\/([a-zA-Z0-9-]+)\/(extend|suspend|resume|rebind|notes|product-lines)$/);
+      const match = path.match(/^\/api\/licenses\/([a-zA-Z0-9-]+)\/(extend|suspend|resume|rebind|notes|product-lines|sales-seats)$/);
       if (req.method === 'POST' && match) return send(res, 200, authority.mutate(match[2], match[1], body));
       send(res, 404, { message: '接口不存在' });
     } catch (error) { send(res, error.status || 500, { code: error.code || 'AUTHORITY_ERROR', message: error.status ? error.message : '授权服务异常，请管理员检查服务日志与备份' }); }

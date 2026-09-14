@@ -32,7 +32,9 @@
 
 ## 结果、权限与恢复
 
-页面只读 `leadgen_state.json`：展示全局最近触发，以及当前产品最近完成结果。优先使用匹配的 `last_cycle`，否则读取 `product_cycles[product_id]`；没有记录就显示暂无，不能把其他产品结果或配置保存当成已发送。执行任务须保留其他产品结果，并凭实际完成证据记录完成时间、渠道数量、阻塞和下一待办。
+页面优先从 CRM 正式对象实时投影执行状态：产品启用会建立独立的 `campaign → approved strategy → schedule → run`，并在启用后立即投递首轮；以后按产品所选的每小时、每天或每周频率运行。本地 `leadgen_state.json` 只作为未接入正式调度时的旧版兼容读源，不能把配置保存当成已运行或已发送。
+
+启用前必须同时通过本地 Codex Runner 联网测试、产品/目标市场完整性检查，以及所选联系渠道检查。邮件自动首发使用当前业务员在个人设置里已测试的发件邮箱；WhatsApp 自动首发使用拓航当前已连接的 WhatsApp Web 账号，不进入 Meta Business Suite。自动触达执行器只领取已有正式企业身份、当前 VQA、有效人工可联系批准和完全匹配联系方式的候选；跨产品、跨业务员发现该企业已有任何客户往来即跳过。每个产品每轮最多 1–5 家，WhatsApp 按配置区间为下一家重新计算随机间隔。客户回复、退订、拒绝、退信或抑制状态会被既有门禁阻断，系统只保留提醒和人工接手，不自动续回。
 
 所有 `/api/leadgen-catalog` 接口要求已认证、本机回环访问、启用本机登录的指定管理员身份，以及对应 `prospect.read` / `prospect.execute` 权限；关联产品库条目另做所有者/团队可见性核验。
 
@@ -50,4 +52,4 @@ npm run build --workspace backend
 npm run build --workspace frontend
 ```
 
-`backend/src/leadgen-catalog-test.ts` 的全部变更发生在新建临时夹具目录，不使用生产目录；覆盖草稿、启用条件、资料校验/下载隔离、解除绑定保留文件、并发与旧修订冲突、死进程锁恢复、产品事实快照、策略和运行状态保留及备份。页面核验截图保存在 `output/playwright/product-config-desktop.png`、`product-config-mobile.png`、`product-config-editor-desktop.png`、`product-config-editor-mobile.png`。测试与截图不证明自动开发消息已发送。
+`backend/src/leadgen-catalog-test.ts` 的全部变更发生在新建临时夹具目录，不使用生产目录；覆盖草稿、启用条件、资料校验/下载隔离、解除绑定保留文件、并发与旧修订冲突、死进程锁恢复、产品事实快照、策略和运行状态保留及备份。`backend/src/leadgen-automation-test.ts` 覆盖启用后只创建一套正式项目、批准策略、小时计划和首轮运行，并验证暂停向正式计划传播。页面核验截图保存在 `output/playwright/product-config-desktop.png`、`product-config-mobile.png`、`product-config-editor-desktop.png`、`product-config-editor-mobile.png`。测试与截图不证明自动开发消息已发送；真实发送仍必须有渠道回执。
