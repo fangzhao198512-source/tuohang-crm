@@ -27,6 +27,7 @@
     "db:cleanup-demo": "tsx src/server/scripts/cleanup-demo.ts"
   },
   "dependencies": {
+    "@goodjob/integration-connector-sdk": "file:../integration-sdk",
     "@electric-sql/pglite": "0.5.4",
     "@tanstack/react-query": "5.101.2",
     "@whiskeysockets/baileys": "7.0.0-rc13",

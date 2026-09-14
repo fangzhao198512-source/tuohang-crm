@@ -40,6 +40,11 @@ coverage/
 .wwebjs_auth/
 .data/
 *.key
+authority-private.pem
+admin-secret.txt
+licenses.json
+authority.lock
+tuohang-license.json
 
 # OS metadata and full database exports
 .DS_Store

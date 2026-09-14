@@ -23,6 +23,12 @@ export const productInput = z.object({
 }).strict();
 type Item = Record<string, any>;
 type Catalog = { version: number; engine: Item; products: Item[]; [key: string]: any };
+export type ProductLineAuthorization = {
+  lineId: string;
+  productLineUsed: number;
+  productLineLimit: number | null;
+};
+export type ProductLineAuthorizer = (lineId: string, fingerprint: string) => Promise<ProductLineAuthorization>;
 export function catalogRoot() {
   const explicit = process.env.GOODJOB_LEADGEN_ROOT;
   if (explicit) return path.resolve(explicit);
@@ -68,7 +74,17 @@ export async function catalogView(root = catalogRoot()) {
   const current = await readCatalog(root);
   let runtime: Item = {};
   try { runtime = JSON.parse(await readFile(path.join(root, "leadgen_state.json"), "utf8")); } catch { /* no completed run yet */ }
-  const products = await Promise.all(current.data.products.map(async p => ({ ...p, company_name: p.company_name || p.legal_entity || p.brand || "", files: await materialViews(p), missing: await eligibility(p) })));
+  const products = await Promise.all(current.data.products.map(async p => {
+    // Entitlement fingerprints are an internal anti-reset record, not catalog data for the browser.
+    const {
+      entitlement_line_id: _lineId,
+      entitlement_fingerprint: _fingerprint,
+      entitlement_last_bound_at: _boundAt,
+      entitlement_last_bound_by: _boundBy,
+      ...publicProduct
+    } = p;
+    return { ...publicProduct, company_name: p.company_name || p.legal_entity || p.brand || "", files: await materialViews(p), missing: await eligibility(p) };
+  }));
   return { revision: current.revision, products, engine: { rotation_mode: current.data.engine.rotation_mode, products_per_cycle: current.data.engine.products_per_cycle },
     runtime: { last_run_ts: runtime.last_run_ts || null, last_run_status: runtime.last_run_status || null, next_product_id: runtime.next_product_id || null, last_cycle: runtime.last_cycle || null, product_cycles: runtime.product_cycles || {} },
     schedule_note: "由本机 Codex 每小时任务读取；启用表示加入轮转，不代表正在执行或已经发送。关闭电脑或调度不可用时无法保证执行。" };
@@ -112,13 +128,20 @@ async function mutate<T>(root: string, expected: string, fn: (data: Catalog) => 
     return result;
   } finally { if (await readFile(lock, "utf8").catch(() => "") === token) await unlink(lock); }
 }
-export async function saveProduct(input: unknown, actor: string, root = catalogRoot(), linkedFacts?: Item[]) {
+function productLineFingerprint(product: Item) {
+  const websiteHost = product.website ? new URL(String(product.website)).hostname.toLowerCase().replace(/^www\./u, "") : "";
+  const identity = [product.company_name || product.legal_entity || "", product.brand || "", product.display_name || "", websiteHost]
+    .map(value => String(value).trim().toLocaleLowerCase().replace(/\s+/gu, " "));
+  return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+}
+
+export async function saveProduct(input: unknown, actor: string, root = catalogRoot(), linkedFacts?: Item[], authorizeLine?: ProductLineAuthorizer) {
   const body = productInput.parse(input);
   if (body.website) {
     let url: URL; try { url = new URL(body.website); } catch { throw new CatalogError("官网必须是完整的 http/https 地址"); }
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) throw new CatalogError("官网仅支持不含账号密码的 http/https 地址");
   }
-  const id = await mutate(root, body.revision, async data => {
+  const saved = await mutate(root, body.revision, async data => {
     const existing = body.product_id ? data.products.find(p => p.product_id === body.product_id) : undefined;
     if (body.product_id && !existing) throw new CatalogError("产品配置不存在，请刷新", 404);
     const { revision, product_id, ...fields } = body;
@@ -130,12 +153,31 @@ export async function saveProduct(input: unknown, actor: string, root = catalogR
       const missing = await eligibility(next);
       if (missing.length) throw new CatalogError(`暂不能启用，请补齐：${missing.join("、")}`);
       if (next.outreach_hold) throw new CatalogError("此产品存在外发暂停原因，请先处理，不能直接启用");
+      if (authorizeLine) {
+        const requestedLineId = String(existing?.entitlement_line_id || `line_${randomUUID().replaceAll("-", "")}`);
+        const fingerprint = String(existing?.entitlement_fingerprint || productLineFingerprint(next));
+        const authorization = await authorizeLine(requestedLineId, fingerprint);
+        const duplicate = data.products.find(product => product !== existing && product.entitlement_line_id === authorization.lineId);
+        if (duplicate) throw new CatalogError("该授权产品线已绑定其他配置，不能复制或更换产品编号绕过额度", 409);
+        next.entitlement_line_id = authorization.lineId;
+        next.entitlement_fingerprint = fingerprint;
+        if (existing && (existing.entitlement_line_id !== authorization.lineId || existing.entitlement_fingerprint !== fingerprint)) {
+          next.entitlement_last_bound_at = new Date().toISOString();
+          next.entitlement_last_bound_by = actor;
+        }
+        if (!existing) {
+          next.entitlement_last_bound_at = new Date().toISOString();
+          next.entitlement_last_bound_by = actor;
+        }
+        if (existing) Object.assign(existing, next); else data.products.push(next);
+        return { productId: next.product_id, authorization };
+      }
     }
     if (existing) Object.assign(existing, next); else data.products.push(next);
-    return next.product_id;
+    return { productId: next.product_id, authorization: undefined };
   });
   const view = await catalogView(root);
-  return { ...view, saved_product_id: id };
+  return { ...view, saved_product_id: saved.productId, product_line_authorization: saved.authorization };
 }
 export function validateMaterial(name: string, buffer: Buffer) {
   if (!buffer.length || buffer.length > 30 * 1024 * 1024) throw new CatalogError("资料必须非空且不超过 30 MB");

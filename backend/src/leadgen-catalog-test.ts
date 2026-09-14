@@ -58,4 +58,54 @@ assert.equal((yaml.load(await readFile(file, "utf8")) as any).engine.extension, 
 assert.equal(await readFile(path.join(root, "leadgen_state.json"), "utf8"), state);
 assert.ok((await readdir(path.join(root, "output", "leadgen-config-backups"))).length >= 4);
 assert.equal((await readdir(root)).some(name => name.endsWith(".lock") || name.endsWith(".tmp")), false);
-console.log("PASS: drafts, activation requirements, upload/download isolation, invalid files, conflicts, linked facts, pause, preserved policies/state and backups. Fixture:", root);
+
+// Licensed product-line claims survive pause, product-id changes and catalog deletion/recreation.
+const licensedRoot = await mkdtemp(path.join(os.tmpdir(), "tuohang-product-line-test-"));
+const licensedFile = path.join(licensedRoot, "leadgen_product_catalog.yaml");
+await writeFile(licensedFile, yaml.dump({ version: 1, engine: {}, products: [] }));
+const claims = new Map<string, string>();
+const authorizeOneLine = async (lineId: string, fingerprint: string) => {
+  const existingById = claims.get(lineId);
+  if (existingById && existingById !== fingerprint) throw new Error("产品线身份不一致");
+  const canonical = [...claims.entries()].find(([, savedFingerprint]) => savedFingerprint === fingerprint)?.[0];
+  if (canonical) return { lineId: canonical, productLineUsed: claims.size, productLineLimit: 1 };
+  if (claims.size >= 1) throw new Error("产品线额度已用满");
+  claims.set(lineId, fingerprint);
+  return { lineId, productLineUsed: claims.size, productLineLimit: 1 };
+};
+let licensedView = await catalogView(licensedRoot);
+const firstInput = { ...blank, revision: licensedView.revision, company_name: "Tuohang Client", display_name: "Industrial Fan", brand: "CFY", website: "https://fans.example.com", target_roles: ["Purchaser"], handoff_to: "Owner" };
+let first = await saveProduct(firstInput, "licensed-admin", licensedRoot, undefined, authorizeOneLine);
+assert.equal(claims.size, 0, "草稿不得占用产品线额度");
+first = await saveProduct({ ...firstInput, product_id: first.saved_product_id, revision: first.revision, status: "active" }, "licensed-admin", licensedRoot, undefined, authorizeOneLine);
+assert.equal(claims.size, 1);
+assert.equal(first.product_line_authorization?.productLineLimit, 1);
+assert.equal("entitlement_fingerprint" in first.products[0], false, "浏览器响应不得暴露内部授权指纹");
+let licensedRaw = yaml.load(await readFile(licensedFile, "utf8")) as any;
+const stableLineId = licensedRaw.products[0].entitlement_line_id;
+const stableFingerprint = licensedRaw.products[0].entitlement_fingerprint;
+assert.match(stableLineId, /^line_[a-f0-9]{32}$/u);
+assert.match(stableFingerprint, /^[a-f0-9]{64}$/u);
+let paused = await saveProduct({ ...firstInput, product_id: first.saved_product_id, revision: first.revision, status: "paused" }, "licensed-admin", licensedRoot, undefined, authorizeOneLine);
+const restored = await saveProduct({ ...firstInput, product_id: first.saved_product_id, revision: paused.revision, status: "active", display_name: "Renamed Fan" }, "licensed-admin", licensedRoot, undefined, authorizeOneLine);
+assert.equal(restored.product_line_authorization?.lineId, stableLineId);
+licensedRaw = yaml.load(await readFile(licensedFile, "utf8")) as any;
+assert.equal(licensedRaw.products[0].entitlement_line_id, stableLineId);
+assert.equal(licensedRaw.products[0].entitlement_fingerprint, stableFingerprint, "编辑或恢复不得更换首次授权身份");
+assert.equal(claims.size, 1);
+
+// Simulate manual deletion from the catalog. The independent entitlement ledger still remembers the slot.
+licensedRaw.products = [];
+await writeFile(licensedFile, yaml.dump(licensedRaw));
+licensedView = await catalogView(licensedRoot);
+const recreatedSame = await saveProduct({ ...firstInput, revision: licensedView.revision, status: "active" }, "licensed-admin", licensedRoot, undefined, authorizeOneLine);
+assert.notEqual(recreatedSame.saved_product_id, first.saved_product_id);
+licensedRaw = yaml.load(await readFile(licensedFile, "utf8")) as any;
+assert.equal(licensedRaw.products[0].entitlement_line_id, stableLineId, "换 product_id 不得生成第二个免费额度");
+licensedRaw.products = [];
+await writeFile(licensedFile, yaml.dump(licensedRaw));
+licensedView = await catalogView(licensedRoot);
+await assert.rejects(saveProduct({ ...firstInput, revision: licensedView.revision, company_name: "Another Company", display_name: "Pellet Mill", brand: "FADA", website: "https://pellet.example.com", status: "active" }, "licensed-admin", licensedRoot, undefined, authorizeOneLine), /额度已用满/);
+assert.equal((await catalogView(licensedRoot)).products.length, 0, "额度拒绝后不得写入新产品线");
+
+console.log("PASS: catalog safety plus permanent one-line entitlement, pause/restore, hidden fingerprints and anti-recreation checks. Fixtures:", root, licensedRoot);

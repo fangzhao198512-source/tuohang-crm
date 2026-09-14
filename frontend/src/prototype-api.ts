@@ -2005,6 +2005,19 @@ interface LeadFinderJob {
   launchFailure?: boolean;
 }
 
+type LicenseRuntimeState = "development" | "active" | "not_activated" | "expired" | "suspended" | "unreachable" | "invalid";
+interface LicenseRuntimeStatus {
+  productId: "tuohang";
+  required: boolean;
+  state: LicenseRuntimeState;
+  canRead: true;
+  canExport: true;
+  canWrite: boolean;
+  canOutbound: boolean;
+  message: string;
+  expiresAt?: string;
+}
+
 interface ProspectPendingCandidatePreview {
   hitId: string;
   runId: string;
@@ -6456,6 +6469,86 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       : body.message || "请求失败");
   }
   return response.json() as Promise<T>;
+}
+
+let sessionBootstrapStarted = false;
+
+function renderLicenseRuntime(status: LicenseRuntimeStatus) {
+  const screen = qs<HTMLElement>("#licenseScreen");
+  const warning = qs<HTMLElement>("#licenseWarning");
+  const warningText = qs<HTMLElement>("#licenseWarningText");
+  const needsFirstActivation = status.required && status.state === "not_activated";
+  if (screen) screen.hidden = !needsFirstActivation;
+  if (needsFirstActivation) {
+    warning && (warning.hidden = true);
+    window.setTimeout(() => qs<HTMLInputElement>("#licenseActivationCode")?.focus(), 0);
+    return;
+  }
+  const restricted = status.required && status.state !== "active";
+  if (warning) warning.hidden = !restricted;
+  if (warningText && restricted) {
+    warningText.textContent = `${status.message}。你仍可登录、查看和导出已有数据；写入、自动任务和对外发送已暂停。`;
+  }
+}
+
+async function readLicenseRuntime() {
+  const status = await api<LicenseRuntimeStatus>("/api/license/status");
+  if (status.productId !== "tuohang") throw new Error("授权服务返回了非拓航 CRM 产品状态");
+  renderLicenseRuntime(status);
+  return status;
+}
+
+async function startSessionOnce() {
+  if (sessionBootstrapStarted) return;
+  sessionBootstrapStarted = true;
+  await restoreSession();
+}
+
+async function bootstrapApplication() {
+  try {
+    const status = await readLicenseRuntime();
+    if (status.required && status.state === "not_activated") return;
+    await startSessionOnce();
+  } catch (error) {
+    const warning = qs<HTMLElement>("#licenseWarning");
+    const warningText = qs<HTMLElement>("#licenseWarningText");
+    if (warning) warning.hidden = false;
+    if (warningText) warningText.textContent = error instanceof Error ? error.message : "暂时无法读取拓航 CRM 授权状态";
+    document.body.classList.remove("auth-booting");
+  }
+}
+
+async function activateTuohangLicense() {
+  const input = qs<HTMLInputElement>("#licenseActivationCode");
+  const button = qs<HTMLButtonElement>("#licenseActivateButton");
+  const feedback = qs<HTMLElement>("#licenseFeedback");
+  const activationCode = input?.value.trim() || "";
+  if (!activationCode) {
+    if (feedback) { feedback.textContent = "请输入拓航 CRM 激活码。"; feedback.className = "license-feedback is-error"; }
+    input?.focus();
+    return;
+  }
+  if (button) { button.disabled = true; button.textContent = "正在安全激活…"; }
+  if (feedback) { feedback.textContent = "正在连接拓航 CRM 授权服务并绑定本机…"; feedback.className = "license-feedback"; }
+  try {
+    const result = await api<{ productId: "tuohang"; state: "active"; expiresAt: string; computer: string }>("/api/license/activate", {
+      method: "POST",
+      body: JSON.stringify({ activationCode })
+    });
+    if (result.productId !== "tuohang" || result.state !== "active") throw new Error("拓航 CRM 激活回执无效");
+    if (input) input.value = "";
+    if (feedback) { feedback.textContent = "激活成功，正在进入拓航 CRM…"; feedback.className = "license-feedback is-success"; }
+    const status = await readLicenseRuntime();
+    if (status.state !== "active") throw new Error("激活成功，但授权状态尚未生效，请重新核验");
+    await startSessionOnce();
+  } catch (error) {
+    if (feedback) { feedback.textContent = error instanceof Error ? error.message : "拓航 CRM 激活失败"; feedback.className = "license-feedback is-error"; }
+    await readLicenseRuntime().then(async (status) => {
+      if (status.state !== "not_activated") await startSessionOnce();
+    }).catch(() => undefined);
+  } finally {
+    if (button) { button.disabled = false; button.textContent = "激活并进入拓航 CRM"; }
+  }
 }
 
 async function apiReadWithRetry<T>(path: string): Promise<T> {
@@ -20707,7 +20800,7 @@ async function downloadDatabaseBackup(id: string) {
     const blob = await response.blob();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = databaseMaintenanceJobs.find((job) => job.id === id)?.fileName || "goodjob-database.sql.gz";
+    link.download = databaseMaintenanceJobs.find((job) => job.id === id)?.fileName || "tuohang-database.sql.gz";
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } catch (error) {
@@ -20740,7 +20833,7 @@ function downloadDatabaseLog() {
   const blob = new Blob([databaseLogText()], { type: "text/plain;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `goodjob-database-task-${databaseCurrentJob?.id || "local"}.log`;
+  link.download = `tuohang-database-task-${databaseCurrentJob?.id || "local"}.log`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
@@ -34469,6 +34562,15 @@ function installEvents() {
     state.openTodoMenuId = null;
     renderTodos(state.todos);
   }, true);
+  qs<HTMLButtonElement>("#licenseActivateButton")?.addEventListener("click", () => void activateTuohangLicense());
+  qs<HTMLInputElement>("#licenseActivationCode")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); void activateTuohangLicense(); }
+  });
+  qs<HTMLButtonElement>("#licenseStatusRetry")?.addEventListener("click", () => {
+    void readLicenseRuntime().then(async (status) => {
+      if (status.state !== "not_activated") await startSessionOnce();
+    }).catch((error) => toast(error instanceof Error ? error.message : "拓航 CRM 授权核验失败", "error"));
+  });
   qs<HTMLButtonElement>("#loginButton")?.addEventListener("click", (event) => {
     event.stopImmediatePropagation();
     const email = qs<HTMLInputElement>("#loginEmail")?.value.trim() || "";
@@ -37385,7 +37487,7 @@ async function restoreSession() {
 void loadProductConfig();
 installEvents();
 renderTopbarForView(qs<HTMLElement>(".view.active")?.id || "dashboard");
-void restoreSession();
+void bootstrapApplication();
 
 // ════════════════════════════════════════════════════════════════
 //  系统更新模块

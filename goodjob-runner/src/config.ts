@@ -39,7 +39,7 @@ export async function loadConfig() {
   try {
     parsed = JSON.parse(await readFile(runnerConfigPath(), "utf8"));
   } catch {
-    throw new Error("尚未配对，请先在 CRM 创建配对码并执行 goodjob-runner pair");
+    throw new Error("尚未配对，请先在拓航 CRM 创建配对码，再运行“配对 Codex Runner”快捷入口");
   }
   const value = parsed as Partial<RunnerConfig>;
   if (!value.serverUrl || !value.runnerId || !value.token || !Array.isArray(value.workspaces) || !value.workspaces.length) {

@@ -1,4 +1,6 @@
 import cors from "cors";
+import { activateInstalledLicense, authorizeProductLine, inspectLicenseStatus, LicenseError, licenseRequired, requireLicense, TUOHANG_PRODUCT_ID } from "@goodjob/integration-connector-sdk";
+import { licenseGate } from "./license-gate.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
@@ -600,6 +602,15 @@ const loginLimiter = rateLimit({
   message: { message: "登录尝试过于频繁，请稍后再试" }
 });
 
+const licenseActivationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: ["test", "e2e"].includes(process.env.NODE_ENV || "") ? 10_000 : 8,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: { code: "LICENSE_RATE_LIMITED", message: "激活尝试过于频繁，请稍后再试" }
+});
+
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: ["test", "e2e"].includes(process.env.NODE_ENV || "") ? 100_000 : 600,
@@ -608,6 +619,7 @@ const apiLimiter = rateLimit({
   message: { message: "请求过于频繁，请稍后再试" }
 });
 app.use("/api", apiLimiter);
+app.use("/api", licenseGate);
 app.use("/api/integrations", integrationHttpRouter);
 
 function iamBusinessPermission(req: Request) {
@@ -1818,6 +1830,7 @@ async function sendOutboundEmail(user: ReturnType<typeof getStore>["users"][numb
     ? payload.body
     : `${payload.body.trim()}\n\nIf you prefer not to receive further emails, reply with "unsubscribe".`;
   const tracked = buildTrackedEmailHtml(optOutBody, messageId);
+  await requireLicense("outreach");
   const info = await transport.sendMail({
     messageId,
     from: `"${user.emailSenderName || user.name}" <${user.outboundEmail}>`,
@@ -2354,6 +2367,27 @@ app.get("/api/health", (_req, res) => {
         }
   });
 });
+
+app.get("/api/license/status", asyncRoute(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await inspectLicenseStatus());
+}));
+
+app.post("/api/license/activate", licenseActivationLimiter, asyncRoute(async (req, res) => {
+  const activationCode = z.string().trim().min(16).max(100).parse(req.body?.activationCode);
+  try {
+    const activated = await activateInstalledLicense(activationCode);
+    const status = await inspectLicenseStatus();
+    if (status.productId !== TUOHANG_PRODUCT_ID || status.state !== "active") {
+      throw new LicenseError("LICENSE_ACTIVATION_UNVERIFIED", "激活已提交，但本机授权复核失败，请联系管理员");
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ productId: TUOHANG_PRODUCT_ID, state: "active", expiresAt: activated.expiresAt, computer: activated.computer });
+  } catch (error) {
+    if (!(error instanceof LicenseError)) throw error;
+    res.status(error.status).json({ code: error.code, message: error.message, productId: TUOHANG_PRODUCT_ID });
+  }
+}));
 
 // ── 开发信打开/点击追踪（公开端点，收件人邮件客户端直接访问）────────────
 function resolveTrackedCandidate(
@@ -16177,9 +16211,21 @@ app.use("/api/leadgen-catalog", requireAuth, asyncRoute(async (req, res, next) =
   }
   await enforceIamTenantPermission(req, res, next, req.method === "GET" ? "prospect.read" : "prospect.execute");
 }));
+async function withProductLineEntitlement<T extends object>(view: T) {
+  const status = await inspectLicenseStatus();
+  return {
+    ...view,
+    product_line_entitlement: {
+      required: status.required,
+      state: status.state,
+      used: status.productLineUsed ?? null,
+      limit: status.productLineLimit ?? null
+    }
+  };
+}
 app.get("/api/leadgen-catalog", asyncRoute(async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json(await catalogView());
+  res.json(await withProductLineEntitlement(await catalogView()));
 }));
 app.post("/api/leadgen-catalog/products", asyncRoute(async (req, res) => {
   const requestedIds = req.body?.crm_product_ids;
@@ -16189,12 +16235,13 @@ app.post("/api/leadgen-catalog/products", asyncRoute(async (req, res) => {
   const linkedFacts = getStore().products.filter(p => Array.isArray(requestedIds) && requestedIds.includes(p.id) && canSeeOwner(req.user!, p.ownerId, p.teamId))
     .map(p => ({ id: p.id, name: p.nameZh, name_en: p.nameEn, model: p.model, description: p.descriptionZh, description_en: p.descriptionEn, keywords: p.tags,
       manufacturer_name: p.manufacturerName, manufacturer_website: p.manufacturerWebsite, snapshot_at: new Date().toISOString() }));
-  res.json(await saveProduct(req.body, req.user!.id, undefined, linkedFacts));
+  const view = await saveProduct(req.body, req.user!.id, undefined, linkedFacts, licenseRequired() ? authorizeProductLine : undefined);
+  res.json(await withProductLineEntitlement(view));
 }));
 app.post("/api/leadgen-catalog/products/:id/materials", express.raw({ type: "application/octet-stream", limit: "30mb" }), asyncRoute(async (req, res) => {
   if (!Buffer.isBuffer(req.body)) { res.status(400).json({ message: "请选择文件上传" }); return; }
   let name: string; try { name = decodeURIComponent(req.get("x-file-name") || ""); } catch { throw new CatalogError("文件名编码无效"); }
-  res.json(await uploadMaterial(String(req.params.id), req.get("x-catalog-revision") || "", name, req.body));
+  res.json(await withProductLineEntitlement(await uploadMaterial(String(req.params.id), req.get("x-catalog-revision") || "", name, req.body)));
 }));
 app.get("/api/leadgen-catalog/products/:id/materials/:key", asyncRoute(async (req, res) => {
   const file = await materialFile(String(req.params.id), String(req.params.key));
@@ -16203,10 +16250,11 @@ app.get("/api/leadgen-catalog/products/:id/materials/:key", asyncRoute(async (re
 }));
 app.post("/api/leadgen-catalog/products/:id/materials/:key/unbind", asyncRoute(async (req, res) => {
   const { revision } = z.object({ revision: z.string().min(1) }).parse(req.body);
-  res.json(await unbindMaterial(String(req.params.id), String(req.params.key), revision));
+  res.json(await withProductLineEntitlement(await unbindMaterial(String(req.params.id), String(req.params.key), revision)));
 }));
 app.use("/api/leadgen-catalog", (error: unknown, _req: Request, res: Response, next: NextFunction) => {
   if (error instanceof CatalogError) { res.status(error.status).json({ message: error.message }); return; }
+  if (error instanceof LicenseError) { res.status(error.status).json({ code: error.code, message: error.message }); return; }
   next(error);
 });
 

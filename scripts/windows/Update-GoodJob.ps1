@@ -140,6 +140,7 @@ try {
     $context.CommunicationPort = [int]$config.COMMUNICATION_PORT
     $context.DatabasePort = [int]$config.DATABASE_PORT
     $oldAppDirectory = Get-ActiveAppDirectory -Context $context
+    Assert-TuohangLicensedApp -Context $context -AppDirectory $oldAppDirectory
     $currentVersion = Get-AppVersion -AppDirectory $oldAppDirectory
     if ([string]::IsNullOrWhiteSpace($Mirror)) {
         $updateConfig = Get-Content -LiteralPath $context.UpdateConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -199,7 +200,7 @@ try {
     Write-UpdateProgress -Context $context -Stage "backup_verified" -Message "数据库备份完成并通过 SHA256 校验" -Percent 22 -Details @{ backupFile = $backup.file; backupSize = $backup.size; backupSha256 = $backup.sha256 }
 
     $stage = "下载更新包"
-    $assetPath = Join-Path $context.UpdatesRoot "goodjob-app-$targetVersion-win-x64.zip"
+    $assetPath = Join-Path $context.UpdatesRoot "tuohang-app-$targetVersion-win-x64.zip"
     $assetLocation = if ($assetUrl -match '^https?://') { $assetUrl } else { Resolve-MirrorLocation -Base $Mirror -Child $assetUrl }
     Copy-UpdateResource -Source $assetLocation -Destination $assetPath -PercentStart 23 -PercentEnd 58 -Message "下载 Windows 完整更新包"
     $assetInfo = Get-Item -LiteralPath $assetPath
@@ -214,7 +215,8 @@ try {
     Expand-Archive -LiteralPath $assetPath -DestinationPath $stagingRoot -Force
     $candidate = if (Test-Path -LiteralPath (Join-Path $stagingRoot "app")) { Join-Path $stagingRoot "app" } else { $stagingRoot }
     Assert-PackageManifest -AppDirectory $candidate
-    foreach ($required in @("backend\dist\server.js", "backend\dist\migrate-mysql.js", "frontend\dist\index.html", "communication\dist\index.html", "communication\dist-server\server\index.js", "communication\dist-server\server\scripts\migrate.js")) {
+    Assert-TuohangLicensedApp -Context $context -AppDirectory $candidate
+    foreach ($required in @("backend\dist\server.js", "backend\dist\migrate-mysql.js", "frontend\dist\index.html", "communication\dist\index.html", "communication\dist-server\server\index.js", "communication\dist-server\server\scripts\migrate.js", "runner\dist\cli.js")) {
         if (-not (Test-Path -LiteralPath (Join-Path $candidate $required))) { throw "更新包缺少运行文件：$required" }
     }
     $newAppDirectory = Join-Path $context.ReleasesRoot $targetVersion

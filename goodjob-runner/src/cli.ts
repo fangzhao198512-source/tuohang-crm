@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { hostname } from "node:os";
+import { readFileSync } from "node:fs";
 import { codexCodeModeHost, resolveCodexBinary } from "./codex-adapter.js";
 import { browserServiceConfiguration, isBrowserCdpReady, isBrowserMcpReady, startBrowserService } from "./browser-service.js";
 import { GoodJobRunnerClient } from "./client.js";
@@ -18,10 +19,11 @@ function values(args: string[], name: string) {
 const value = (args: string[], name: string) => values(args, name).at(-1) || "";
 
 function usage() {
-  console.log(`GoodJob Local Runner ${RUNNER_VERSION}
+  console.log(`拓航本地 Runner ${RUNNER_VERSION}
 
 用法：
   goodjob-runner pair --server <CRM地址> --code <配对码> --workspace <绝对路径> [--workspace <路径>]
+  goodjob-runner pair --server <CRM地址> --code-stdin --workspace <绝对路径>
   goodjob-runner start
   goodjob-runner once
   goodjob-runner status
@@ -33,7 +35,7 @@ async function main() {
   if (["help", "--help", "-h"].includes(command)) { usage(); return; }
   if (command === "pair") {
     const serverUrl = normalizeServerUrl(value(args, "--server"));
-    const code = value(args, "--code").trim();
+    const code = (args.includes("--code-stdin") ? readFileSync(0, "utf8") : value(args, "--code")).trim();
     const rawWorkspaces = values(args, "--workspace");
     if (!code || !rawWorkspaces.length) throw new Error("配对需要 --code 和至少一个 --workspace");
     const workspaces = [...new Set(await Promise.all(rawWorkspaces.map(normalizeWorkspace)))];
@@ -86,7 +88,7 @@ async function main() {
     const stop = () => controller.abort();
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
-    console.log(`GoodJob Runner 已连接 ${config.serverUrl}，等待任务...`);
+    console.log(`拓航 Runner 已连接 ${config.serverUrl}，等待任务...`);
     await startRunner(config, controller.signal);
     return;
   }

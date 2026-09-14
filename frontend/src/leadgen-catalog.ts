@@ -8,7 +8,13 @@ type Product = {
   files: Array<{ key: string; name: string; path: string; available: boolean; directory: boolean; url: string | null }>;
   missing: string[];
 };
-type View = { revision: string; products: Product[]; runtime: { last_run_ts: string | null; next_product_id: string | null; last_cycle: Record<string, any> | null; product_cycles?: Record<string, Record<string, any>> }; schedule_note: string };
+type View = {
+  revision: string;
+  products: Product[];
+  runtime: { last_run_ts: string | null; next_product_id: string | null; last_cycle: Record<string, any> | null; product_cycles?: Record<string, Record<string, any>> };
+  schedule_note: string;
+  product_line_entitlement?: { required: boolean; state: string; used: number | null; limit: number | null };
+};
 type Library = { id: string; nameZh: string; nameEn: string; manufacturerName?: string; manufacturerWebsite?: string; descriptionZh?: string; descriptionEn?: string; tags?: string[] };
 type Api = <T>(url: string, options?: RequestInit) => Promise<T>;
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -37,16 +43,23 @@ export function createLeadgenCatalog(api: Api, openProducts: () => void) {
     const p = current();
     const cycle = data.runtime.last_cycle;
     const ownCycle = cycle?.product_id === p?.product_id ? cycle : data.runtime.product_cycles?.[p?.product_id || ""] || null;
+    const quota = data.product_line_entitlement;
+    const quotaKnown = quota?.required && Number.isInteger(quota.used) && Number.isInteger(quota.limit);
+    const quotaFull = Boolean(quotaKnown && Number(quota!.used) >= Number(quota!.limit));
+    const quotaLabel = quota?.required
+      ? quotaKnown ? `业务产品线额度 ${quota!.used} / ${quota!.limit}` : "业务产品线额度待核验"
+      : "";
     host.innerHTML = `<!-- THESIS: Company/product configuration belongs at the start of acquisition.
 OWN-WORLD: Existing CRM tokens, compact labels, neutral surfaces, one brand action.
 STORY: Choose company/product, bind evidence, save draft, explicitly join rotation.
 FIRST VIEWPORT: Selectors and operational status above the existing search brief.
 FORM: Inline extension of the established Operate surface; no new visual identity. -->
-      <div class="lg-heading"><div><h2>公司与产品获客配置</h2><p>选择要开发的产品，绑定资料，再加入每小时轮转。</p></div><div class="lg-actions"><button class="btn" data-lg-refresh>刷新状态</button><button class="btn" data-lg-new>新增公司 / 产品</button></div></div>
+      <div class="lg-heading"><div><h2>公司与产品获客配置</h2><p>选择要开发的产品，绑定资料，再加入每小时轮转。</p>${quotaLabel ? `<span class="lg-quota ${quotaFull ? "is-full" : ""}">${esc(quotaLabel)}</span>` : ""}</div><div class="lg-actions"><button class="btn" data-lg-refresh>刷新状态</button><button class="btn" data-lg-new>新增公司 / 产品</button></div></div>
       <div class="lg-selectors"><label>所属公司<select data-lg-company>${companies.map(c => `<option ${c === company ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label>获客产品<select data-lg-product>${items.map(i => `<option value="${esc(i.product_id)}" ${i.product_id === selected ? "selected" : ""}>${esc(i.display_name)} · ${esc(labels[i.status] || i.status)}</option>`).join("")}</select></label><div class="lg-actions"><button class="btn" data-lg-edit>编辑配置与资料</button><button class="btn ${p?.status === "active" ? "" : "primary"}" data-lg-toggle>${p?.status === "active" ? "暂停该产品" : "启用自动获客"}</button></div></div>
       <div class="lg-status"><strong>${esc(p?.outreach_hold ? "外发暂停" : labels[p?.status || "draft"])}</strong><span>每轮最多 ${esc(p?.max_new_reach_per_cycle || 5)} 家 · WhatsApp 优先 · 不跨渠道重复发送 · 回复后人工接手</span></div>
       ${p?.missing.length ? `<p class="lg-warning">启用前待补齐：${esc(p.missing.join("、"))}。可以先保存草稿。</p>` : ""}
       ${p?.outreach_hold ? `<p class="lg-warning">${esc(p.outreach_hold_reason)}</p>` : ""}
+      ${quotaFull ? '<p class="lg-warning">额度已用满；已授权产品线仍可恢复，启用新的业务产品线需管理员增加额度。新增草稿不占额度。</p>' : ""}
       <div class="lg-results"><div><b>该产品最近结果</b><p>${ownCycle ? `${esc(when(ownCycle.completed_at))} · 首次开发 ${esc(ownCycle.new_reached ?? 0)} 家 · WhatsApp ${esc(ownCycle.whatsapp_sent ?? 0)} / 邮件 ${esc(ownCycle.email_sent ?? 0)} · 入站 ${esc(ownCycle.reply_companies ?? 0)} 家` : "暂无该产品的已完成执行记录"}</p>${ownCycle?.blockers?.length ? `<p class="lg-warning">${esc(ownCycle.blockers.join("；"))}</p>` : ""}${ownCycle?.next_action ? `<p>${esc(ownCycle.next_action)}</p>` : ""}</div><div><b>执行状态说明</b><p>${esc(data.schedule_note)}</p><p>全局最近触发：${esc(when(data.runtime.last_run_ts))}；配置修改不会补记为已执行。</p></div></div>
       <div data-lg-editor hidden></div><p class="lg-message" data-lg-message role="status" aria-live="polite"></p>`;
     q<HTMLSelectElement>("[data-lg-company]").onchange = e => { company = (e.target as HTMLSelectElement).value; editing = false; dirty = false; render(); };

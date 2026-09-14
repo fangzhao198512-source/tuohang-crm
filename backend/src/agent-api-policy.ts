@@ -14,6 +14,7 @@ export const agentApiRequestSchema = z.object({
 
 const deniedPatterns: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /^\/api\/auth(?:\/|$)/u, reason: "登录与会话接口不向 Agent 开放" },
+  { pattern: /^\/api\/license(?:\/|$)/u, reason: "商业授权状态与激活码只允许人工用户操作" },
   { pattern: /^\/api\/accounts(?:\/|$)/u, reason: "用户账号管理接口不向 Agent 开放" },
   { pattern: /^\/api\/system\/database-import(?:\/|$)/u, reason: "数据库迁移只允许人工管理员使用服务器授权码执行" },
   { pattern: /^\/api\/system\/database-maintenance(?:\/|$)/u, reason: "数据库维护控制面不向 Agent 开放" },

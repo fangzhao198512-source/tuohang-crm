@@ -1,4 +1,5 @@
 import { createAiHttpClient } from "./ai-http-security.js";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import {
   aiWebSearchPolicy,
   isOpenAiModelConfig,
@@ -110,6 +111,7 @@ export async function callAiModel(
   ) => Promise<globalThis.Response>,
   timeoutMs = AI_MODEL_TIMEOUT_MS
 ) {
+  await requireLicense("ai");
   if (config.provider === "local-codex") {
     const result = await runLocalCodexTask(
       localCodexSession(config),
@@ -325,6 +327,7 @@ export async function callAiModelWithWebSearch(
   fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>,
   timeoutMs = 90_000
 ): Promise<AiWebSearchResult> {
+  await requireLicense("ai");
   if (config.provider === "local-codex") {
     const result = await runLocalCodexTask(
       localCodexSession(config),

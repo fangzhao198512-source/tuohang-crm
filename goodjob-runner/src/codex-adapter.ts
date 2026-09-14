@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { delimiter, dirname, join } from "node:path";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import readline from "node:readline";
@@ -79,8 +79,25 @@ export function codexCodeModeHost(binary: string) {
   }
 }
 
+function windowsCodexDesktopCandidates(environment: NodeJS.ProcessEnv = process.env) {
+  if (process.platform !== "win32") return [];
+  const root = join(environment.LOCALAPPDATA || "", "OpenAI", "Codex", "bin");
+  if (!root || !existsSync(root)) return [];
+  try {
+    return readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(root, entry.name, "codex.exe"))
+      .filter((candidate) => existsSync(candidate) && Boolean(codexCodeModeHost(candidate)))
+      .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs);
+  } catch {
+    return [];
+  }
+}
+
 export function resolveCodexBinary(configured = process.env.GOODJOB_CODEX_BIN || "codex") {
   if (codexCodeModeHost(configured)) return configured;
+  const desktopCandidate = windowsCodexDesktopCandidates().at(0);
+  if (desktopCandidate) return desktopCandidate;
   const executable = process.platform === "win32" ? "codex.exe" : "codex";
   const pathCandidate = String(process.env.PATH || "")
     .split(delimiter)

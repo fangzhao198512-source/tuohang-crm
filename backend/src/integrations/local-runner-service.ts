@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import { canSeeOwner } from "../auth.js";
 import type { SessionUser } from "../types.js";
 import type { LocalRunnerRepository, LocalRunnerVisibility } from "./local-runner-repository.js";
@@ -144,12 +145,15 @@ export class LocalRunnerService {
       lastError: input.lastError?.slice(0, 1000)
     });
     if (!input.taskId || !input.leaseToken) return { ok: true, cancelRequested: false };
+    try { await requireLicense("runner"); }
+    catch { return { ok: true, cancelRequested: true }; }
     return this.repository.heartbeatTask(input.taskId, runner.id, sha256(input.leaseToken), future(30_000));
   }
 
   async createTask(actor: SessionUser, input: {
     runnerId: string; prompt: string; workspace: string; executionMode: LocalRunnerExecutionMode; timeoutSeconds: number;
   }) {
+    await requireLicense("runner");
     const runner = await this.repository.getRunner(input.runnerId);
     if (!runner || runner.status !== "active" || !this.canAccess(actor, runner.ownerId, runner.teamId)) {
       serviceError("LOCAL_RUNNER_NOT_FOUND", "Runner 不存在、已停用或无权访问", 404);
@@ -203,6 +207,7 @@ export class LocalRunnerService {
   }
 
   async claim(runner: LocalRunner) {
+    await requireLicense("runner");
     await this.repository.touchRunner(runner.id, {});
     await this.repository.recoverStaleTasks(runner.id);
     const leaseToken = randomBytes(32).toString("base64url");

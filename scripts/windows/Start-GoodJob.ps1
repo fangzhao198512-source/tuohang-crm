@@ -39,6 +39,8 @@ try {
     $context.ApiPort = [int]$config.API_PORT
     $context.CommunicationPort = [int]$config.COMMUNICATION_PORT
     $context.DatabasePort = [int]$config.DATABASE_PORT
+    $appDirectory = Get-ActiveAppDirectory -Context $context
+    Assert-TuohangLicensedApp -Context $context -AppDirectory $appDirectory
 
     $existingState = Read-GoodJobState -Context $context
     $existingCrmPid = Get-StateValue -State $existingState -Name "crmPid"
@@ -139,7 +141,6 @@ FLUSH PRIVILEGES;
         Protect-GoodJobFile -Path $context.AppClientFile
     }
 
-    $appDirectory = Get-ActiveAppDirectory -Context $context
     Set-GoodJobRuntimeEnvironment -Context $context -AppDirectory $appDirectory | Out-Null
 
     $stage = "CRM 数据迁移"
@@ -178,7 +179,7 @@ FLUSH PRIVILEGES;
     if (-not (Wait-HttpReady -Url "http://127.0.0.1:$($context.CommunicationPort)/api/health/ready" -TimeoutSeconds 60)) { throw "Communication 健康检查超时" }
     if (-not (Wait-HttpReady -Url "http://127.0.0.1:$($context.ApiPort)/api/health" -TimeoutSeconds 90)) { throw "CRM 健康检查超时" }
 
-    Write-GoodJobLog -Level OK -Message "GoodJob CRM 已启动：http://127.0.0.1:$($context.ApiPort)" -Step 12 -Total 12
+    Write-GoodJobLog -Level OK -Message "拓航 CRM 已启动：http://127.0.0.1:$($context.ApiPort)" -Step 12 -Total 12
     Write-Host "数据目录：$($context.DataRoot)"
     Write-Host "日志目录：$($context.LogsRoot)"
     Write-Host "首次账号：$(Join-Path $context.ConfigRoot '首次登录账号.txt')"

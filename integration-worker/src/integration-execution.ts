@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import { decryptValue, encryptValue } from "./credential-vault.js";
 import { ConnectorDriverRegistry } from "./drivers/connector-driver-registry.js";
 import type { DriverRuntimeContext } from "./drivers/connector-driver.js";
@@ -423,6 +424,7 @@ export class IntegrationExecutionService {
   }
 
   async executeReadCall(callId: string) {
+    await requireLicense("integration");
     let claimed: Awaited<ReturnType<IntegrationWorkerRepository["claimCall"]>> | null = null;
     let remoteInvocationStarted = false;
     let remoteResponseReceived = false;
@@ -449,6 +451,7 @@ export class IntegrationExecutionService {
         await this.repository.applyDiscovery(claimed, discovery, "refresh");
         throw new Error("INTEGRATION_TOOL_SCHEMA_CHANGED: 远程工具 Schema 已变化，已自动隔离");
       }
+      await requireLicense("integration");
       remoteInvocationStarted = true;
       const raw = await driver.invokeTool(runtimeContext, claimed.remoteName, input);
       remoteResponseReceived = true;

@@ -1,4 +1,5 @@
 import type { ChatMessage, ContactSyncResult, ProviderKind } from "../../shared/types.js";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import { Repository } from "../db/repository.js";
 import { DomainError } from "../errors.js";
 import { BaileysProvider } from "./baileys-provider.js";
@@ -27,11 +28,13 @@ export class ProviderManager {
   }
 
   async sendMessage(command: SendMessageCommand): Promise<ChatMessage> {
+    await requireLicense("outreach");
     const provider = await this.forAccount(command.accountId);
     return provider.sendMessage(command);
   }
 
   async sendMedia(command: SendMediaCommand): Promise<ChatMessage> {
+    await requireLicense("outreach");
     const account = await this.repository.getAccount(command.accountId);
     if (!account) throw new DomainError("ACCOUNT_NOT_FOUND", 404, "Account not found");
     if (account.provider !== "baileys") {
@@ -56,6 +59,7 @@ export class ProviderManager {
   }
 
   async sendTemplateMessage(command: SendTemplateMessageCommand): Promise<ChatMessage> {
+    await requireLicense("outreach");
     const account = await this.repository.getAccount(command.accountId);
     if (!account) throw new DomainError("ACCOUNT_NOT_FOUND", 404, "Account not found");
     if (account.provider !== "meta") {

@@ -1,4 +1,5 @@
 import whatsappWeb from "whatsapp-web.js";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import type { Client as WhatsAppClient, Message } from "whatsapp-web.js";
 import qrcode from "qrcode-terminal";
 import twilio from "twilio";
@@ -109,6 +110,7 @@ class WhatsAppWebManager {
 
   // 发送消息
   async sendMessage(clientId: string, phoneNumber: string, message: string): Promise<boolean> {
+    await requireLicense("outreach");
     const client = this.clients.get(clientId);
     if (!client) {
       throw new Error(`Client ${clientId} not found`);
@@ -173,6 +175,7 @@ class TwilioManager {
 
   // 发送 WhatsApp 消息
   async sendMessage(from: string, to: string, body: string): Promise<boolean> {
+    await requireLicense("outreach");
     if (!this.client) {
       throw new Error("Twilio client not initialized");
     }
@@ -198,6 +201,7 @@ class TwilioManager {
 
   // 发送模板消息（用于首次联系）
   async sendTemplateMessage(from: string, to: string, templateSid: string, variables: Record<string, string>): Promise<boolean> {
+    await requireLicense("outreach");
     if (!this.client) {
       throw new Error("Twilio client not initialized");
     }

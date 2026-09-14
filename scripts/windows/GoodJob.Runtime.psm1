@@ -17,7 +17,7 @@ function New-GoodJobContext {
     if ([string]::IsNullOrWhiteSpace($DataRoot)) {
         $localData = [Environment]::GetEnvironmentVariable("LOCALAPPDATA")
         if ([string]::IsNullOrWhiteSpace($localData)) { throw "无法确定当前用户的 LOCALAPPDATA 目录" }
-        $DataRoot = Join-Path $localData "GoodJobCRM"
+        $DataRoot = Join-Path $localData "TuohangCRM"
     }
     $resolvedDataRoot = [IO.Path]::GetFullPath($DataRoot)
     $context = [ordered]@{
@@ -49,9 +49,13 @@ function New-GoodJobContext {
         ActiveReleaseFile = Join-Path $resolvedDataRoot "runtime\active-release.json"
         UpdateConfigFile = Join-Path $resolvedDataRoot "config\update-config.json"
         UpdateProgressFile = Join-Path $resolvedDataRoot "updates\progress.json"
-        ApiPort = 4188
-        CommunicationPort = 3100
-        DatabasePort = 13306
+        LicenseConfigFile = Join-Path $resolvedDataRoot "config\tuohang-license.json"
+        RunnerConfigFile = Join-Path $resolvedDataRoot "config\runner.json"
+        RunnerStateFile = Join-Path $resolvedDataRoot "runtime\runner-state.json"
+        DistributionPolicyFile = Join-Path $resolvedPackageRoot "runtime\customer-distribution.json"
+        ApiPort = 4192
+        CommunicationPort = 4193
+        DatabasePort = 13307
     }
     $script:Context = $context
     return $context
@@ -181,14 +185,14 @@ function Initialize-GoodJobConfiguration {
             "ORGANIZATION_IDENTITY_MASTER_SECRET=$(New-SecureToken -Bytes 32)"
             "PROSPECT_SOURCE_RAW_ENVELOPE_SECRET=$(New-SecureToken -Bytes 32)"
             "PROSPECT_COVERAGE_MASTER_SECRET=$(New-SecureToken -Bytes 32)"
-            "INITIAL_ADMIN_EMAIL=admin@goodjob.local"
+            "INITIAL_ADMIN_EMAIL=admin@tuohang.local"
             "INITIAL_ADMIN_PASSWORD=$adminPassword"
-            "INITIAL_ADMIN_NAME=GoodJob Admin"
+            "INITIAL_ADMIN_NAME=拓航管理员"
         ) -join "`n"
         Write-Utf8File -Path $Context.SecretsFile -Content ($content + "`n")
         Protect-GoodJobFile -Path $Context.SecretsFile
         $credentialFile = Join-Path $Context.ConfigRoot "首次登录账号.txt"
-        Write-Utf8File -Path $credentialFile -Content "GoodJob CRM 首次登录账号`r`n账号：admin@goodjob.local`r`n密码：$adminPassword`r`n`r`n登录后请立即修改密码。`r`n"
+        Write-Utf8File -Path $credentialFile -Content "拓航 CRM 首次登录账号`r`n账号：admin@tuohang.local`r`n密码：$adminPassword`r`n`r`n登录后请立即修改密码。`r`n"
         Protect-GoodJobFile -Path $credentialFile
     }
     $existingSecrets = Read-DotEnvFile -Path $Context.SecretsFile
@@ -286,6 +290,55 @@ function Get-ActiveAppDirectory {
     }
     if (-not (Test-Path -LiteralPath $bundled)) { throw "应用目录不存在：$bundled" }
     return $bundled
+}
+
+function Get-TuohangDistributionPolicy {
+    param([Parameter(Mandatory = $true)]$Context)
+    if (-not (Test-Path -LiteralPath $Context.DistributionPolicyFile -PathType Leaf)) { return $null }
+    try {
+        $policy = Get-Content -LiteralPath $Context.DistributionPolicyFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ([string]$policy.productId -ne "tuohang" -or [string]$policy.edition -ne "licensed" -or -not [bool]$policy.requiresLicense) { throw "商业版发行策略无效" }
+        if ([string]$policy.authorityOrigin -notmatch '^https://[^/]+(?::\d+)?$' -or [string]$policy.authorityKeyFingerprint -notmatch '^[a-f0-9]{64}$') { throw "商业版授权签发方配置无效" }
+        return $policy
+    } catch { throw "无法验证拓航商业版发行策略：$($_.Exception.Message)" }
+}
+
+function Assert-TuohangLicensedApp {
+    param([Parameter(Mandatory = $true)]$Context, [Parameter(Mandatory = $true)][string]$AppDirectory)
+    $policy = Get-TuohangDistributionPolicy -Context $Context
+    if (-not $policy) { return }
+    $editionFile = Join-Path $AppDirectory "EDITION.json"
+    if (-not (Test-Path -LiteralPath $editionFile -PathType Leaf)) { throw "商业版应用缺少 EDITION.json，已拒绝启动以防止授权降级" }
+    try { $edition = Get-Content -LiteralPath $editionFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw "商业版 EDITION.json 无法解析，已拒绝启动" }
+    if (([string]$edition.productId -ne "tuohang") -or ([string]$edition.edition -ne "licensed") -or (-not [bool]$edition.requiresLicense) `
+        -or ([string]$edition.authorityOrigin -ne [string]$policy.authorityOrigin) `
+        -or ([string]$edition.authorityKeyFingerprint -ne [string]$policy.authorityKeyFingerprint)) {
+        throw "应用发行版与已锁定的拓航授权签发方不一致，已阻止降级或换源"
+    }
+    foreach ($required in @("backend\dist\server.js", "backend\dist\license-gate.js", "node_modules\@goodjob\integration-connector-sdk\dist\license-client.js", "runner\dist\cli.js")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $AppDirectory $required) -PathType Leaf)) { throw "商业版应用缺少受保护运行文件：$required" }
+    }
+    $licenseClient = Get-Content -LiteralPath (Join-Path $AppDirectory "node_modules\@goodjob\integration-connector-sdk\dist\license-client.js") -Raw -Encoding UTF8
+    if ($licenseClient -notmatch 'LICENSED_DISTRIBUTION\s*=\s*true') { throw "授权 SDK 未锁定为商业发行版，已拒绝启动" }
+}
+
+function Resolve-TuohangCodexBinary {
+    $configured = [Environment]::GetEnvironmentVariable("GOODJOB_CODEX_BIN")
+    if ($configured -and (Test-Path -LiteralPath $configured -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $configured) "codex-code-mode-host.exe") -PathType Leaf)) { return [IO.Path]::GetFullPath($configured) }
+    $localData = [Environment]::GetEnvironmentVariable("LOCALAPPDATA")
+    if ($localData) {
+        $desktopRoot = Join-Path $localData "OpenAI\Codex\bin"
+        if (Test-Path -LiteralPath $desktopRoot -PathType Container) {
+            $candidate = Get-ChildItem -LiteralPath $desktopRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $binary = Join-Path $_.FullName "codex.exe"; $hostBinary = Join-Path $_.FullName "codex-code-mode-host.exe"
+                if ((Test-Path -LiteralPath $binary -PathType Leaf) -and (Test-Path -LiteralPath $hostBinary -PathType Leaf)) { Get-Item -LiteralPath $binary }
+            } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($candidate) { return $candidate.FullName }
+        }
+    }
+    $command = Get-Command "codex.exe" -ErrorAction SilentlyContinue
+    if ($command -and (Test-Path -LiteralPath $command.Source -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $command.Source) "codex-code-mode-host.exe") -PathType Leaf)) { return $command.Source }
+    return ""
 }
 
 function Get-AppVersion {
@@ -485,6 +538,7 @@ function Set-GoodJobRuntimeEnvironment {
         GOODJOB_UPDATE_CONFIG_FILE = $Context.UpdateConfigFile
         GOODJOB_UPDATE_PROGRESS_FILE = $Context.UpdateProgressFile
         GOODJOB_UPDATE_PUBLIC_KEY = (Join-Path $Context.PackageRoot "runtime\update-public-key.pem")
+        TUOHANG_LICENSE_CONFIG = $Context.LicenseConfigFile
         MYSQL_LOCAL_BACKUP_ENABLED = "true"; MYSQL_LOCAL_BACKUP_DIR = $Context.BackupsRoot
         MYSQL_LOCAL_BACKUP_RETENTION_DAYS = "30"; MYSQLDUMP_BIN = $Context.MariaDumpExe
         GOODJOB_MYSQL_CLIENT = $Context.MariaExe

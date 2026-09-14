@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import { z } from "zod";
 import type { AgentActor } from "./ai-agent.js";
 import { assertCrmOutreachEligible } from "./prospect-outreach-eligibility.js";
@@ -188,6 +189,7 @@ export class OutreachSequenceRunner {
 
   async synchronize() {
     if (this.busy) return;
+    try { await requireLicense("outreach"); } catch { return; }
     this.busy = true;
     try {
       const sequence = this.store.outreachSequences

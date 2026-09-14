@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node dist/connector-manifest-test.js",
+    "test": "npm run build && node dist/connector-manifest-test.js && node dist/license-client-test.js",
     "prepare": "npm run build"
   },
   "devDependencies": {

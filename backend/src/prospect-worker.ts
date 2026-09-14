@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import {
   ProspectExecutionKernel,
   type ProspectExecutionProviderDispatcher
@@ -238,6 +239,7 @@ export class ProspectWorker {
   }
 
   private async executeOne() {
+    await requireLicense("prospect");
     if (await this.settlePendingResponsesCoordinated()) return true;
     await this.kernel.recoverExpiredLeases();
     const claim = await this.kernel.claimNext();

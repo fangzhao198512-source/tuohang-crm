@@ -1,3 +1,4 @@
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import {
   Browsers,
   DisconnectReason,
@@ -277,6 +278,7 @@ export class BaileysProvider implements ChannelProvider {
         ? { video: command.buffer, caption: command.caption || undefined, mimetype: command.mimeType, fileName: command.fileName }
         : { document: command.buffer, caption: command.caption || undefined, mimetype: command.mimeType, fileName: command.fileName };
     try {
+      await requireLicense("outreach");
       const result = await socket.sendMessage(conversation.providerConversationId, content);
       const accepted = await this.repository.updateMessageStatus(message.id, "accepted", result?.key.id ?? undefined);
       this.realtime.publish("message.status.changed", command.accountId, accepted);
@@ -329,6 +331,7 @@ export class BaileysProvider implements ChannelProvider {
     });
     this.realtime.publish("message.accepted", command.accountId, message);
     try {
+      await requireLicense("outreach");
       const result = await socket.sendMessage(conversation.providerConversationId, { text: command.body });
       const accepted = await this.repository.updateMessageStatus(message.id, "accepted", result?.key.id ?? undefined);
       this.realtime.publish("message.status.changed", command.accountId, accepted);

@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { LicenseError, requireLicense } from "@goodjob/integration-connector-sdk";
 import { isE164PhoneNumber, type ChatMessage, type ContactSyncResult, type MessageStatus } from "../../shared/types.js";
 import type { AppConfig } from "../config.js";
 import { Repository } from "../db/repository.js";
@@ -327,6 +328,7 @@ export class MetaProvider implements ChannelProvider {
     this.realtime.publish("message.accepted", command.accountId, message);
 
     try {
+      await requireLicense("outreach");
       const response = await fetch(this.graphUrl(credential.graphApiVersion, `${credential.phoneNumberId}/messages`), {
         method: "POST",
         headers: {
@@ -365,6 +367,11 @@ export class MetaProvider implements ChannelProvider {
       });
       return accepted;
     } catch (error) {
+      if (error instanceof LicenseError) {
+        const failed = await this.repository.updateMessageStatus(message.id, "failed");
+        this.realtime.publish("message.status.changed", command.accountId, failed);
+        throw new DomainError(error.code, error.status, error.message);
+      }
       if (error instanceof DomainError) throw error;
       const unknown = await this.repository.updateMessageStatus(message.id, "unknown");
       this.realtime.publish("message.status.changed", command.accountId, unknown);

@@ -15597,6 +15597,112 @@
       font-weight: 800;
     }
 
+    .license-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: #24223b;
+      background:
+        radial-gradient(circle at 18% 20%, rgba(81, 71, 217, .18), transparent 32%),
+        radial-gradient(circle at 82% 78%, rgba(255, 131, 107, .16), transparent 28%),
+        #f4f4fa;
+    }
+
+    .license-screen[hidden],
+    .license-warning[hidden] { display: none !important; }
+
+    .license-card {
+      width: min(100%, 480px);
+      padding: 34px;
+      border: 1px solid #e1e0ec;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, .96);
+      box-shadow: 0 28px 80px rgba(36, 34, 59, .14);
+    }
+
+    .license-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+
+    .license-brand-mark {
+      display: grid;
+      place-items: center;
+      width: 46px;
+      height: 46px;
+      padding: 4px;
+      border-radius: 14px;
+      color: #fff;
+      background: #5147d9;
+      box-shadow: 0 12px 28px rgba(81, 71, 217, .24);
+    }
+    .license-brand-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
+
+    .license-brand strong { display: block; color: #24223b; font-size: 17px; }
+    .license-brand span { display: block; margin-top: 2px; color: #77738b; font-size: 11px; }
+    .license-card h1 { margin: 0; color: #24223b; font-size: 28px; line-height: 1.2; }
+    .license-card > p { margin: 11px 0 25px; color: #6c6980; font-size: 13px; line-height: 1.65; }
+    .license-code-field { display: grid; gap: 8px; }
+    .license-code-field label { color: #37344f; font-size: 12px; font-weight: 700; }
+    .license-code-field input {
+      width: 100%;
+      height: 50px;
+      padding: 0 14px;
+      border: 1px solid #d9d9e5;
+      border-radius: 12px;
+      color: #25223e;
+      background: #fff;
+      font: 600 14px ui-monospace, SFMono-Regular, Consolas, monospace;
+      outline: 0;
+    }
+    .license-code-field input:focus { border-color: #5147d9; box-shadow: 0 0 0 4px rgba(81, 71, 217, .12); }
+    #licenseActivateButton {
+      width: 100%;
+      height: 49px;
+      margin-top: 16px;
+      border: 0;
+      border-radius: 12px;
+      color: #fff;
+      background: #5147d9;
+      font-weight: 750;
+      cursor: pointer;
+      box-shadow: 0 12px 28px rgba(81, 71, 217, .22);
+    }
+    #licenseActivateButton:disabled { cursor: wait; opacity: .68; }
+    #licenseActivateButton:focus-visible,
+    .license-warning button:focus-visible { outline: 2px solid #5147d9; outline-offset: 3px; }
+    .license-feedback { min-height: 20px; margin-top: 13px; color: #77738b; font-size: 12px; line-height: 1.55; }
+    .license-feedback.is-error { color: #be123c; }
+    .license-feedback.is-success { color: #15803d; }
+    .license-privacy { padding-top: 18px; border-top: 1px solid #ecebf2; color: #8b8799; font-size: 11px; line-height: 1.55; }
+
+    .license-warning {
+      position: fixed;
+      z-index: 115;
+      left: 50%;
+      top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: min(calc(100% - 28px), 760px);
+      padding: 10px 13px;
+      border: 1px solid #f2d097;
+      border-radius: 10px;
+      color: #76420a;
+      background: #fff8e9;
+      box-shadow: 0 10px 30px rgba(79, 48, 10, .12);
+      transform: translateX(-50%);
+      font-size: 12px;
+    }
+    .license-warning strong { white-space: nowrap; }
+    .license-warning span { min-width: 0; flex: 1; }
+    .license-warning button { border: 0; color: #76420a; background: transparent; font-weight: 700; cursor: pointer; }
+
     .login-screen {
       position: fixed;
       inset: 0;
@@ -23741,6 +23847,26 @@ body.platform-mode .workspace-tabs { display:none !important; }
   </style>
 </head>
 <body class="auth-booting">
+  <section class="license-screen" id="licenseScreen" aria-label="拓航 CRM 激活" hidden>
+    <div class="license-card">
+      <div class="license-brand">
+        <div class="license-brand-mark" aria-hidden="true"><img src="/brand/tuohang-ship.png" alt=""></div>
+        <div><strong>拓航 CRM</strong><span>外贸客户增长中台</span></div>
+      </div>
+      <h1>激活拓航 CRM</h1>
+      <p>这是本机首次使用。请输入你收到的拓航 CRM 激活码，激活后将与这台电脑绑定。</p>
+      <div class="license-code-field">
+        <label for="licenseActivationCode">激活码</label>
+        <input id="licenseActivationCode" type="password" placeholder="TH-…" autocomplete="off" spellcheck="false" maxlength="100">
+      </div>
+      <button id="licenseActivateButton" type="button">激活并进入拓航 CRM</button>
+      <div class="license-feedback" id="licenseFeedback" role="status" aria-live="polite">激活过程不会读取或上传你的 Codex、Gmail 或 WhatsApp 密码。</div>
+      <div class="license-privacy">设备绑定只提交不可逆的本机标识摘要和授权签名。需要换电脑时，请联系授权管理员解绑。</div>
+    </div>
+  </section>
+  <aside class="license-warning" id="licenseWarning" role="status" hidden>
+    <strong>拓航 CRM 授权受限</strong><span id="licenseWarningText"></span><button id="licenseStatusRetry" type="button">重新核验</button>
+  </aside>
   <section class="login-screen" aria-label="登录">
     <div class="login-visual">
       <div class="login-brand" aria-label="拓航 AI Growth System">
@@ -23778,7 +23904,7 @@ body.platform-mode .workspace-tabs { display:none !important; }
       <button class="btn primary" id="loginButton">进入拓航 CRM</button>
       <div class="login-product-version" id="loginProductVersion" aria-label="产品版本">拓航 CRM · 正在读取版本</div>
     </div>
-    <span class="login-signature" aria-hidden="true">kevin</span>
+    <span class="login-signature" aria-hidden="true">拓航</span>
   </section>
 
   <div class="shell">

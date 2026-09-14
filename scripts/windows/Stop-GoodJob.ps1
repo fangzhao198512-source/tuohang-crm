@@ -10,6 +10,13 @@ Import-Module (Join-Path $PSScriptRoot "GoodJob.Runtime.psm1") -Force
 $context = New-GoodJobContext -PackageRoot $PackageRoot -DataRoot $DataRoot
 Start-GoodJobLog -Context $context -Prefix "stop" | Out-Null
 try {
+    if (Test-Path -LiteralPath $context.RunnerStateFile) {
+        try {
+            $runnerState = Get-Content -LiteralPath $context.RunnerStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            Stop-OwnedProcess -PidValue (Get-StateValue $runnerState "pid") -Name "拓航 Runner" -ExpectedPath ([string](Get-StateValue $runnerState "nodePath")) -ExpectedStartedAt ([string](Get-StateValue $runnerState "startedAt"))
+            Remove-Item -LiteralPath $context.RunnerStateFile -Force -ErrorAction SilentlyContinue
+        } catch { Write-GoodJobLog -Level WARN -Message "Runner 停止检查失败：$($_.Exception.Message)" }
+    }
     $state = Read-GoodJobState -Context $context
     if (-not $state) { Write-GoodJobLog -Level WARN -Message "没有找到运行状态，服务可能已经停止"; exit 0 }
     $nodePath = [string](Get-StateValue -State $state -Name "nodePath")
@@ -39,7 +46,7 @@ try {
         }
     }
     if (-not $KeepDatabase) { Remove-Item -LiteralPath $context.StateFile -Force -ErrorAction SilentlyContinue }
-    Write-GoodJobLog -Level OK -Message $(if ($KeepDatabase) { "应用服务已停止，数据库保持运行" } else { "GoodJob CRM 已完全停止" })
+    Write-GoodJobLog -Level OK -Message $(if ($KeepDatabase) { "应用服务已停止，数据库保持运行" } else { "拓航 CRM 已完全停止" })
 } catch {
     Write-GoodJobFailure -ErrorRecord $_ -Stage "停止服务"
     exit 1

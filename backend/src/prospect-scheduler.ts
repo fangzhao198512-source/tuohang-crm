@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import { resolveAiSearchAdapterVersion } from "./ai-search-runtime-resolution.js";
 import { getProvider } from "./lead-providers.js";
 import { PROVIDER_CONTRACT_VERSION } from "./provider-contract.js";
@@ -76,6 +77,7 @@ export class ProspectScheduler {
 
   async runOnce() {
     if (this.ticking) return;
+    try { await requireLicense("prospect"); } catch { return; }
     this.ticking = true;
     try {
       await this.store.readBarrier();

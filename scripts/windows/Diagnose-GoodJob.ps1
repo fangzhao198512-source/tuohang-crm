@@ -9,7 +9,7 @@ Import-Module (Join-Path $PSScriptRoot "GoodJob.Runtime.psm1") -Force
 $context = New-GoodJobContext -PackageRoot $PackageRoot -DataRoot $DataRoot
 $report = Start-GoodJobLog -Context $context -Prefix "diagnosis"
 Initialize-GoodJobDirectories -Context $context
-Write-GoodJobLog -Message "GoodJob CRM 诊断开始"
+Write-GoodJobLog -Message "拓航 CRM 诊断开始"
 
 $checks = [ordered]@{
     windowsX64 = ((Test-IsWindowsPlatform) -and [Environment]::Is64BitOperatingSystem)
@@ -17,6 +17,10 @@ $checks = [ordered]@{
     mariaRuntime = (Test-Path -LiteralPath $context.MariaExe)
     configuration = (Test-Path -LiteralPath $context.SecretsFile)
     databaseData = (Test-Path -LiteralPath (Join-Path $context.DatabaseRoot "mysql"))
+    licenseConfig = (Test-Path -LiteralPath $context.LicenseConfigFile)
+    runnerPackaged = (Test-Path -LiteralPath (Join-Path (Get-ActiveAppDirectory -Context $context) "runner\dist\cli.js"))
+    runnerPaired = (Test-Path -LiteralPath $context.RunnerConfigFile)
+    codexDesktopCli = (-not [string]::IsNullOrWhiteSpace((Resolve-TuohangCodexBinary)))
 }
 $state = Read-GoodJobState -Context $context
 if ($state) {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { requireLicense } from "@goodjob/integration-connector-sdk";
 import { decryptProviderConfiguration } from "./credential-security.js";
 import type { ProviderCatalogItem, ProviderConnection, ProviderRequestLog } from "./types.js";
 import {
@@ -351,6 +352,7 @@ export async function executeProviderPreflight(input: RuntimeBase) {
 }
 
 export async function executeProviderSearch(input: SearchRuntimeInput): Promise<ProviderPage> {
+  await requireLicense("prospect");
   const runtimeInput: SearchRuntimeInput = {
     ...input,
     context: { ...input.context, operation: "search" }
@@ -408,6 +410,7 @@ export async function executeProviderHealth(input: RuntimeBase): Promise<Provide
 }
 
 export async function executeProviderEnrich(input: EnrichRuntimeInput) {
+  await requireLicense("prospect");
   const runtimeInput: EnrichRuntimeInput = {
     ...input,
     context: { ...input.context, operation: "enrich" }
@@ -447,6 +450,7 @@ function tradeCachePolicy(catalog: ProviderCatalogItem) {
 }
 
 export async function executeProviderTradeQuery(input: TradeRuntimeInput): Promise<ProviderTradePage> {
+  await requireLicense("prospect");
   const runtimeInput: TradeRuntimeInput = {
     ...input,
     context: { ...input.context, operation: "trade" }

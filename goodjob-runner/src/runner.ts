@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { requireLicense, licenseRequired } from "@goodjob/integration-connector-sdk";
 import { hostname, platform, release } from "node:os";
 import { promisify } from "node:util";
 import { executeCodexTask, resolveCodexBinary } from "./codex-adapter.js";
@@ -62,6 +63,7 @@ function eventPublisher(client: GoodJobRunnerClient, taskId: string, leaseToken:
 }
 
 export async function runOneClaim(config: RunnerConfig, outerSignal?: AbortSignal, browserMcpUrl = "") {
+  await requireLicense("runner");
   const client = new GoodJobRunnerClient({ serverUrl: config.serverUrl, token: config.token });
   const claim = await client.claim();
   if (!claim) return false;
@@ -73,11 +75,12 @@ export async function runOneClaim(config: RunnerConfig, outerSignal?: AbortSigna
   const heartbeat = setInterval(() => {
     void client.heartbeat({ ...identity, taskId: claim.task.id, leaseToken: claim.leaseToken })
       .then((state) => { if (!state.ok || state.cancelRequested) controller.abort(); })
-      .catch(() => undefined);
+      .catch(() => { if (licenseRequired()) controller.abort(); });
   }, 8_000);
   heartbeat.unref();
   const publisher = eventPublisher(client, claim.task.id, claim.leaseToken);
   try {
+    await requireLicense("runner");
     await client.event(claim.task.id, claim.leaseToken, { eventType: "status", message: "正在启动 Codex CLI" });
     const result = await executeCodexTask(claim.task, {
       allowedWorkspaces: config.workspaces,
@@ -109,7 +112,7 @@ export async function startRunner(config: RunnerConfig, signal: AbortSignal) {
     let browserService: Awaited<ReturnType<typeof startBrowserService>> | null = null;
     try {
       browserService = await startBrowserService();
-      console.log(`[GoodJob Runner] 独立浏览器已就绪：${browserService.configuration.url}`);
+      console.log(`[拓航 Runner] 独立浏览器已就绪：${browserService.configuration.url}`);
       let lastHeartbeat = 0;
       let lastBrowserHealth = 0;
       let failures = 0;
@@ -133,14 +136,14 @@ export async function startRunner(config: RunnerConfig, signal: AbortSignal) {
         } catch (error) {
           failures += 1;
           const message = error instanceof Error ? error.message : "Runner 请求失败";
-          if (failures === 1 || failures % 10 === 0) console.error(`[GoodJob Runner] ${message}`);
+          if (failures === 1 || failures % 10 === 0) console.error(`[拓航 Runner] ${message}`);
           await sleep(Math.min(15_000, 1_000 * failures));
         }
       }
     } catch (error) {
       if (!signal.aborted) {
         const message = error instanceof Error ? error.message : "Runner 服务异常";
-        console.error(`[GoodJob Runner] ${message}`);
+        console.error(`[拓航 Runner] ${message}`);
       }
     } finally {
       await browserService?.stop();
