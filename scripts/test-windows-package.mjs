@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const archive = path.resolve(process.argv[2] || "");
 if (!archive || !statSync(archive).isFile()) throw new Error("请提供 Windows 便携包 ZIP");
 const temporary = mkdtempSync(path.join(tmpdir(), "goodjob-windows-package-test-"));
@@ -111,6 +113,22 @@ try {
   }
   if (!scripts.includes('Join-Path $target "START-TUOHANG.cmd"')) {
     throw new Error("安装器未配置激活成功后直接启动拓航 CRM");
+  }
+  const setupDefinition = readFileSync(path.join(projectRoot, "scripts/windows/Tuohang-CRM.nsi"), "utf8");
+  if (!setupDefinition.includes('InstallDir "$LOCALAPPDATA\\Programs\\TuohangCRM"')) {
+    throw new Error("标准安装程序没有配置当前用户安装目录");
+  }
+  if (!setupDefinition.includes('CreateShortCut "$DESKTOP\\拓航 CRM.lnk"')) {
+    throw new Error("标准安装程序没有配置桌面快捷方式");
+  }
+  if (setupDefinition.includes("MUI_PAGE_DIRECTORY")) {
+    throw new Error("标准安装程序不能允许把应用安装进任意目录后递归卸载");
+  }
+  if (!setupDefinition.includes('IfFileExists "$INSTDIR\\LICENSED-EDITION.json"')) {
+    throw new Error("标准安装程序卸载前没有校验拓航安装标记");
+  }
+  if (!setupDefinition.includes('MUI_FINISHPAGE_RUN_TEXT "输入激活码并启动拓航 CRM"')) {
+    throw new Error("标准安装程序没有配置安装后激活并启动");
   }
   const edition = JSON.parse(readFileSync(path.join(app, "EDITION.json"), "utf8"));
   const policy = JSON.parse(readFileSync(path.join(root, "runtime/customer-distribution.json"), "utf8"));
