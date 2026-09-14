@@ -3,6 +3,7 @@ import {
   type LeadProvider
 } from "./provider-contract.js";
 import type { ProviderAccessMode } from "./types.js";
+import { COUNTRY_BUSINESS_DIRECTORIES, directoryVerificationText } from "./country-business-directories.js";
 
 interface AssistedSourceDefinition {
   id: string;
@@ -111,6 +112,24 @@ export const SBIR_AWARDS_PROVIDER = assistedSource({
 });
 
 export const ASSISTED_SOURCE_PROVIDERS: LeadProvider[] = [
+  ...COUNTRY_BUSINESS_DIRECTORIES.map((directory) => defineProvider({
+    id: directory.id,
+    name: `${directory.countryName} · ${directory.name} 企业目录`,
+    adapterVersion: "1.0.0",
+    tier: "free",
+    category: "company",
+    requiresKey: false,
+    capabilities: ["company", "business_directory", "manual_research", `country:${directory.countryCode}`],
+    docsUrl: directory.url,
+    defaultBaseUrl: directory.url,
+    accessMode: "manual_assisted",
+    keyHint: "无直连 API；按当前产品、应用行业和客户角色检索，再核验企业官网及联系人。",
+    costNote: `${directoryVerificationText(directory)}。跨产品企业发现入口；语言：${directory.languages.join(" / ")}。目录不是采购需求或营销同意；遵守网站条款，遇登录、验证码、403或限制时不绕过。可将核实后的企业链接导入，不自动外发。`,
+    networkPolicy: { allowedHosts: [new URL(directory.url).hostname], allowedPathPrefixes: ["/"], allowedMethods: ["GET"] },
+    async health() {
+      return { ok: false, message: "仅辅助检索入口，未建立直接自动连接；页面/索引核验不等于实时连接测试。" };
+    }
+  })),
   CANADABUYS_OPEN_DATA_PROVIDER,
   EPREL_PROVIDER,
   EU_ECOLABEL_PROVIDER,

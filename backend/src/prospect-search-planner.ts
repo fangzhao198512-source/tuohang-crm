@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonicalJsonStringify } from "./canonical-json.js";
+import { directoriesForCountries } from "./country-business-directories.js";
 import type {
   ProspectResolvedQuerySnapshot,
   ProspectSearchQueryCell,
@@ -301,6 +302,17 @@ export function planProspectSearchRound(input: ProspectSearchRoundPlanInput): Pr
     providerIds: input.providerIds,
     providerKinds: input.providerKinds
   });
+  // Public web/index discovery only. Never schedule a direct scrape of the directories.
+  if (theme.code === "directory_association") {
+    const directory = directoriesForCountries([market])[0];
+    if (directory) {
+      for (const [id, query] of Object.entries(providerResolvedQueries)) {
+        if (["web", "ai"].includes(providerKind(id, input.providerKinds?.[id]))) {
+          query.positiveKeywords = [...query.positiveKeywords, `site:${directory.domain}`];
+        }
+      }
+    }
+  }
   const fingerprint = prospectSearchQueryPlanFingerprint({
     missionId: input.missionId,
     roundNo: input.roundNo,
@@ -359,6 +371,12 @@ export function enhanceProspectSearchRoundPlan(
     resolvedQuery,
     providerIds: plan.queryCells.map((item) => item.providerId)
   });
+  if (plan.metadata.theme === "directory_association") {
+    for (const [id, query] of Object.entries(providerResolvedQueries)) {
+      const site = plan.providerResolvedQueries[id]?.positiveKeywords.find(term => term.startsWith("site:"));
+      if (site) query.positiveKeywords = [...query.positiveKeywords, site];
+    }
+  }
   const metadata: ProspectSearchQueryPlanMetadata = {
     ...plan.metadata,
     planningMode: "ai_enhanced",
