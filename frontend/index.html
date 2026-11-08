@@ -11124,6 +11124,25 @@
     .mail-studio-editor footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 15px; border-top: 1px solid #e8edf3; color: #8a96a7; font-size: 9px; }
     .mail-studio-editor footer b { color: #596579; font-size: 10px; }
 
+    .mail-content-review { padding: 14px; border: 1px solid #dce2ea; border-radius: 12px; background: #fff; overflow-wrap: anywhere; color: #334155; }
+    .mail-content-review h2 { margin: 0 0 10px; font-size: 14px; color: #172033; }
+    .mail-content-review p, .mail-content-review li { font-size: 13px; line-height: 1.6; }
+    .mail-content-review ul { padding-left: 18px; }
+    .mail-content-review li + li { margin-top: 8px; }
+    .mail-content-review small { display: block; font-size: 12px; line-height: 1.6; color: #526176; }
+    .mail-content-review button { margin-top: 12px; width: 100%; }
+    .prospect-evidence-review { margin: 12px 0; color: #334155; font-size: 13px; overflow-wrap: anywhere; }
+    .prospect-evidence-review summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+    .prospect-evidence-review summary:focus-visible, .prospect-evidence-list a:focus-visible { outline: 2px solid #0052d9; outline-offset: 3px; }
+    .prospect-evidence-review dl { margin: 8px 0 16px; }
+    .prospect-evidence-review dl > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; margin: 8px 0; }
+    .prospect-evidence-review dt { color: #526176; }
+    .prospect-evidence-review dd { margin: 0; }
+    .prospect-evidence-list { margin: 0; padding: 0; list-style: none; }
+    .prospect-evidence-list li { border-top: 1px solid #dce2ea; padding: 12px 0; }
+    .prospect-evidence-list span, .prospect-evidence-list small { display: block; margin-top: 5px; }
+    .prospect-evidence-list small { color: #526176; font-size: 12px; line-height: 1.6; }
+    .prospect-evidence-list a { color: #0052d9; text-decoration: underline; text-underline-offset: 3px; }
     .mail-readiness { padding: 14px; }
     .mail-readiness > div { display: flex; align-items: center; gap: 9px; }
     .mail-readiness i { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #d99518; }
@@ -24174,7 +24193,7 @@ body.platform-mode .workspace-tabs { display:none !important; }
                   <input placeholder="快速新增：例如 明天 10 点跟进重点客户报价" />
                 </label>
                 <div class="todo-filters">
-	                  <span class="todo-chip active">今天 --</span><span class="todo-chip">逾期 --</span><span class="todo-chip">我负责 --</span><span class="todo-chip">客户跟进</span><span class="todo-chip">历史清单 --</span>
+	                  <span class="todo-chip active">今天 --</span><span class="todo-chip">逾期 --</span><span class="todo-chip">我负责 --</span><span class="todo-chip">客户跟进</span><span class="todo-chip">历史清单 --</span><span class="todo-chip">自动维护 --</span>
                 </div>
               </div>
               <div class="todo-list"><div class="todo-history-empty">待办数据加载中</div></div>

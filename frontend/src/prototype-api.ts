@@ -547,6 +547,7 @@ interface DevelopmentEmailDraft {
 type DevelopmentEmailScenario = "first_touch" | "daily_contact" | "holiday_greeting" | "new_product" | "custom_goal";
 
 interface DevelopmentEmailReadiness {
+  context?: { stageLabel: string; sentCount: number; warning: string; research: { auditId: string; checkedAt: string; sources: Array<{ title: string; url: string }> } };
   personalReady: boolean;
   companyReady: boolean;
   personalMissing: string[];
@@ -3470,7 +3471,7 @@ interface AppState {
   reportNote: string;
   dashboardPeriod: DashboardPeriod;
   morningView: boolean;
-  todoFilter: "all" | "today" | "overdue" | "mine" | "customer" | "history";
+  todoFilter: "all" | "today" | "overdue" | "mine" | "customer" | "history" | "maintenance";
   openTodoMenuId: string | null;
   draggingTodoId: string | null;
   selectedCustomerId: string | null;
@@ -8989,6 +8990,7 @@ async function restoreTodoFromHistory(id: string) {
 }
 
 function filterTodos(todos: Todo[]) {
+  if (state.todoFilter === "maintenance") return todos.filter((todo) => todo.reminderRuleId?.startsWith("maintenance_watch:"));
   if (state.todoFilter === "overdue") return todos.filter((todo) => todo.priority === "high" && !todo.done);
   if (state.todoFilter === "customer") return todos.filter((todo) => todo.type === "customer");
   return todos;
@@ -9002,11 +9004,12 @@ function updateTodoChips(todos: Todo[]) {
     `逾期 ${currentTodos.filter((todo) => todo.priority === "high" && !todo.done).length}`,
     `我负责 ${currentTodos.length}`,
     "客户跟进",
-    `历史清单 ${historyTodos(todos).length}`
+    `历史清单 ${historyTodos(todos).length}`,
+    `自动维护 ${currentTodos.filter((todo) => todo.reminderRuleId?.startsWith("maintenance_watch:")).length}`
   ];
   chips.forEach((chip, index) => {
     chip.textContent = values[index] || chip.textContent || "";
-    const filters: AppState["todoFilter"][] = ["today", "overdue", "mine", "customer", "history"];
+    const filters: AppState["todoFilter"][] = ["today", "overdue", "mine", "customer", "history", "maintenance"];
     chip.dataset.todoFilter = filters[index] || "all";
     chip.classList.toggle("active", state.todoFilter === chip.dataset.todoFilter || (state.todoFilter === "all" && index === 0));
   });
@@ -11132,6 +11135,57 @@ async function switchDevelopmentEmailScenario(scenario: DevelopmentEmailScenario
   await generateDevelopmentEmailDraftPage(false);
 }
 
+type MailReviewResult = {
+  review: { canSend: boolean; wordCount: number; issues: Array<{ code: string; severity: "block" | "review"; message: string }> };
+  eligibility: { allowed: boolean; message: string };
+  checkedAt: string;
+};
+let mailReview: { fingerprint: string; result: MailReviewResult } | null = null;
+let mailReviewSequence = 0;
+
+function mailReviewPayload() {
+  const draft = developmentEmailDraft;
+  const subject = developmentEmailSubject;
+  return draft && subject ? { entityType: subject.entityType, entityId: subject.entityId, to: draft.to, subject: draft.subject, body: draft.body } : null;
+}
+
+function renderMailReview() {
+  const panel = qs<HTMLElement>("#developmentEmailReview");
+  if (!panel) return;
+  const current = mailReview?.fingerprint === JSON.stringify(mailReviewPayload()) ? mailReview.result : null;
+  panel.innerHTML = `<h2>发送前检查</h2>${current
+    ? `<p>${escapeHtml(current.eligibility.message)}</p><ul>${current.review.issues.map((item) => `<li><b>${item.severity === "block" ? "需修改" : "需复核"}</b> · ${escapeHtml(item.message)}</li>`).join("") || "<li>未发现占位符、主题换行或缺失正文</li>"}</ul><small>检查时间：${escapeHtml(new Date(current.checkedAt).toLocaleString())}。文字检查不代表事实已核验；品牌、工况、认证及价格请对照产品资料。</small>`
+    : "<p>当前内容尚未检查或已修改。检查客户联系资格、模板占位符及内容风险。</p>"}<button class="btn" type="button" data-mail-review>检查当前邮件</button>`;
+  qs<HTMLButtonElement>("[data-mail-review]", panel)?.addEventListener("click", () => void checkDevelopmentEmail());
+}
+
+async function checkDevelopmentEmail(): Promise<MailReviewResult | null> {
+  syncDevelopmentEmailDraft();
+  const payload = mailReviewPayload();
+  if (!payload) return null;
+  const fingerprint = JSON.stringify(payload);
+  const sequence = ++mailReviewSequence;
+  const button = qs<HTMLButtonElement>("[data-mail-review]");
+  if (button) { button.disabled = true; button.textContent = "检查中…"; }
+  try {
+    const result = await api<MailReviewResult>("/api/development-email/review", { method: "POST", body: fingerprint });
+    if (sequence !== mailReviewSequence || fingerprint !== JSON.stringify(mailReviewPayload())) return null;
+    mailReview = { fingerprint, result };
+    renderMailReview();
+    return result;
+  } catch (error) {
+    if (sequence === mailReviewSequence) {
+      mailReview = null;
+      renderMailReview();
+      const panel = qs<HTMLElement>("#developmentEmailReview p");
+      if (panel) panel.textContent = error instanceof Error ? error.message : "检查失败，请重试";
+    }
+    return null;
+  } finally {
+    if (sequence === mailReviewSequence && button?.isConnected) { button.disabled = false; button.textContent = "检查当前邮件"; }
+  }
+}
+
 function renderDevelopmentEmailPage() {
   const box = qs<HTMLElement>("#developmentEmailPage");
   const subject = developmentEmailSubject;
@@ -11188,6 +11242,8 @@ function renderDevelopmentEmailPage() {
       </main>
 
       <aside class="mail-studio-checks">
+        ${readiness.context ? `<section class="mail-readiness"><h2>触达与背调依据</h2><b>${escapeHtml(readiness.context.stageLabel)} · 已确认发信 ${readiness.context.sentCount} 封</b><p>${escapeHtml(readiness.context.warning)}</p>${readiness.context.research.auditId ? `<small>背调时间：${escapeHtml(new Date(readiness.context.research.checkedAt).toLocaleString())} · 来源 ${readiness.context.research.sources.length} 条</small>` : ""}</section>` : ""}
+        <section class="mail-content-review" id="developmentEmailReview" aria-live="polite"></section>
         <section class="mail-readiness ${readiness.personalReady ? "ready" : "missing"}">
           <div><i></i><h2>个人发件配置</h2></div>
           <b>${readiness.personalReady ? `${escapeHtml(draft.senderName)} · ${escapeHtml(draft.from)}` : escapeHtml(readiness.personalMissing.join("、"))}</b>
@@ -11211,6 +11267,7 @@ function renderDevelopmentEmailPage() {
         <section class="mail-sender-card"><span>发件人</span><b>${escapeHtml(draft.senderName || "待配置")}</b><small>${escapeHtml(draft.from || "待配置")}</small></section>
       </aside>
     </div>`;
+  renderMailReview();
   qs<HTMLButtonElement>("[data-mail-back]", box)?.addEventListener("click", developmentEmailBack);
   qs<HTMLButtonElement>("[data-mail-ai]", box)?.addEventListener("click", () => {
     if (!developmentEmailReadiness?.aiReady) {
@@ -11233,6 +11290,7 @@ function renderDevelopmentEmailPage() {
     syncDevelopmentEmailDraft();
     developmentEmailRequestId = "";
     const count = qs<HTMLElement>("#developmentEmailCount", box);
+    renderMailReview();
     if (count) count.textContent = `${developmentEmailDraft?.body.length || 0} 字符`;
     const send = qs<HTMLButtonElement>("[data-mail-send]", box);
     if (send && developmentEmailReadiness) send.disabled = !(developmentEmailReadiness.personalReady && developmentEmailReadiness.companyReady && developmentEmailProductIds.length > 0 && Boolean(developmentEmailDraft?.to && developmentEmailDraft.subject && developmentEmailDraft.body.trim().length >= 10));
@@ -11295,16 +11353,28 @@ async function sendDevelopmentEmailFromStudio() {
   const subject = developmentEmailSubject;
   if (!subject || !developmentEmailDraft || developmentEmailSending) return;
   syncDevelopmentEmailDraft();
+  const checked = await checkDevelopmentEmail();
+  if (!checked) return;
+  const reviewedFingerprint = JSON.stringify(mailReviewPayload());
+  if (!checked.review.canSend || !checked.eligibility.allowed) {
+    toast(!checked.eligibility.allowed ? checked.eligibility.message : "请先处理发送前检查中的需修改项", "error");
+    qs<HTMLElement>("#developmentEmailReview")?.scrollIntoView({ block: "center" });
+    return;
+  }
   developmentEmailNextFollowAt = qs<HTMLInputElement>("#developmentEmailNext")?.value.trim() || developmentEmailNextFollowAt;
   if (!await confirmAction({
     title: "确认发送开发信",
     message: "邮件将通过绑定邮箱真实发出。打开和点击仅作为追踪信号，不能等同于客户意向。",
     detailLabel: "发件 / 收件",
     detail: `${developmentEmailDraft.from || state.user?.outboundEmail || "待配置"} → ${developmentEmailDraft.to}`,
-    consequences: [`客户：${developmentEmailDraft.recipientCompany}`, `主题：${developmentEmailDraft.subject}`],
+    consequences: [`客户：${developmentEmailDraft.recipientCompany}`, `主题：${developmentEmailDraft.subject}`, ...checked.review.issues.map((item) => item.message)],
     confirmLabel: "确认发送",
     tone: "normal"
   })) return;
+  if (reviewedFingerprint !== JSON.stringify(mailReviewPayload()) || developmentEmailSending) {
+    toast("邮件内容已变化，请重新检查后发送", "error");
+    return;
+  }
   developmentEmailRequestId ||= prospectRequestId("development-email-studio");
   developmentEmailSending = true;
   renderDevelopmentEmailPage();

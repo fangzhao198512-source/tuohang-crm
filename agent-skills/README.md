@@ -13,6 +13,8 @@
 - `customer-lifecycle`：线索、客户、跟进、待办和商机闭环。
 - `prospecting`：自动获客、清洗、复核和导入闭环。
 - `outreach`：开发信、Communication 和后续触达闭环。
+- `development-email`：按真实背景、角色和触达历史撰写开发信，适配本地草稿参数与返回字段。
+- `maintenance`：预览已有客户风险，以有上限的守护策略创建站内待办；不自动外发。
 - `trade-documents`：从客户与商机制作、审批、导出和下载 PI/CI 的闭环。
 
 Skill 负责告诉 Agent 如何完成业务目标，Tool 负责执行确定、可校验的系统操作。Skill 只能引用已有 Tool，不能扩大账号权限、降低风险等级或绕过确认策略。

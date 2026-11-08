@@ -39,6 +39,8 @@
     "test:agent-runtime": "cross-env NODE_ENV=test tsx src/agent-runtime-architecture-test.ts",
     "test:agent-turns": "cross-env NODE_ENV=test tsx src/agent-turn-decision-test.ts",
     "test:agent-skills": "cross-env NODE_ENV=test tsx src/agent-skills-test.ts",
+    "test:crm-skill-closure": "cross-env NODE_ENV=test tsx src/development-email-context-test.ts && cross-env NODE_ENV=test tsx src/development-email-draft-test.ts && cross-env NODE_ENV=test tsx src/customer-maintenance-test.ts && cross-env NODE_ENV=test tsx src/agent-skills-test.ts && cross-env NODE_ENV=test tsx src/outreach-content-review-test.ts && cross-env NODE_ENV=test tsx src/email-delivery-security-test.ts",
+    "test:outreach-content-review": "tsx src/outreach-content-review-test.ts",
     "test:agent-internal-http": "cross-env NODE_ENV=test tsx src/agent-internal-http-test.ts",
     "test:ai-model-runtime": "cross-env NODE_ENV=test tsx src/ai-model-runtime-test.ts",
     "test:business-card-ocr": "cross-env NODE_ENV=test tsx src/business-card-ocr-test.ts",

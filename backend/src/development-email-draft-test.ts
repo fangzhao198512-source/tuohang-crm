@@ -21,6 +21,16 @@ try {
   const login = await request("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "shirley@goodjob.com", password: "goodjob123" }) });
   assert.equal(login.response.ok, true);
   const authorization = `Bearer ${String(login.json.token || "")}`;
+  const reviewBody = { entityType: "lead", entityId: "l1", to: "buyer@example.test", subject: "Equipment inquiry", body: "Hello [Company name], could you share the project requirements?" };
+  const review = await request("/api/development-email/review", { method: "POST", headers: { authorization }, body: JSON.stringify(reviewBody) });
+  assert.equal(review.response.status, 200);
+  assert.equal(review.json.review.canSend, false);
+  assert.ok(review.json.review.issues.some((item: { code: string }) => item.code === "placeholder"));
+  assert.equal(typeof review.json.eligibility.allowed, "boolean");
+  const missing = await request("/api/development-email/review", { method: "POST", headers: { authorization }, body: JSON.stringify({ ...reviewBody, entityId: "does-not-exist" }) });
+  assert.equal(missing.response.status, 404);
+  const anonymous = await request("/api/development-email/review", { method: "POST", body: JSON.stringify(reviewBody) });
+  assert.equal(anonymous.response.status, 401);
   assert.ok(config);
   Object.assign(config, { baseUrl: "http://127.0.0.1:1/v1", apiKey: "configured-but-unreachable-test-key", enabled: true, useEmailDraft: true });
   store.products.push({
@@ -45,6 +55,19 @@ try {
   assert.equal(subjects.size, scenarios.length, "each writing scenario must provide a distinct base subject");
   const productDraft = await request("/api/development-email/draft", { method: "POST", headers: { authorization }, body: JSON.stringify({ entityType: "lead", entityId: "l1", productIds: ["prod_email_fact_test"], requireAi: false }) });
   assert.equal(productDraft.response.ok, true);
+  assert.equal(typeof productDraft.json.readiness.context.stageLabel, "string");
+  assert.ok(Array.isArray(productDraft.json.readiness.context.research.sources));
+  const originalLogs = [...store.outboundEmailLogs];
+  try {
+    store.outboundEmailLogs.push({ id: "stage_test", ownerId: "u_sales_shirley", teamId: config.teamId, entityType: "lead", entityId: "l1", to: productDraft.json.draft.to, subject: "Prior introduction", source: "test", messageId: "stage_test", dispatchStatus: "sent", sentAt: new Date().toISOString(), createdAt: new Date().toISOString() });
+    const repeated = await request("/api/development-email/draft", { method: "POST", headers: { authorization }, body: JSON.stringify({ entityType: "lead", entityId: "l1", requireAi: false }) });
+    assert.equal(repeated.response.status, 409);
+    assert.equal(repeated.json.context.stage, "contacted");
+    store.outboundEmailLogs.at(-1)!.repliedAt = new Date().toISOString();
+    const replied = await request("/api/development-email/draft", { method: "POST", headers: { authorization }, body: JSON.stringify({ entityType: "lead", entityId: "l1", scenario: "daily_contact", requireAi: false }) });
+    assert.equal(replied.response.status, 409);
+    assert.match(replied.json.message, /人工处理/);
+  } finally { store.outboundEmailLogs.splice(0, store.outboundEmailLogs.length, ...originalLogs); }
   assert.deepEqual(productDraft.json.draft.productIds, ["prod_email_fact_test"]);
   assert.match(productDraft.json.draft.body, /Industrial Ventilation Fan \(VF-100\) by Verified Factory Ltd — custom voltage/u);
   const explicitAi = await request("/api/development-email/draft", { method: "POST", headers: { authorization }, body: JSON.stringify({ entityType: "lead", entityId: "l1", scenario: "custom_goal", goal: "Invite the customer to a short video meeting", requireAi: true }) });

@@ -1,4 +1,6 @@
 import cors from "cors";
+import { developmentEmailContext, assertDevelopmentEmailDraftStage } from "./development-email-context.js";
+import { reviewOutreachContent } from "./outreach-content-review.js";
 import { activateInstalledLicense, authorizeProductLine, inspectLicenseStatus, LicenseError, licenseRequired, requireLicense, TUOHANG_PRODUCT_ID } from "@goodjob/integration-connector-sdk";
 import { licenseGate } from "./license-gate.js";
 import { assertSalesSeatCapacity, DEFAULT_SALES_SEAT_LIMIT, normalizeSalesSeatLimit, roleUsesSalesSeat } from "./sales-seat-policy.js";
@@ -755,7 +757,7 @@ app.use(["/api/whatsapp", "/api/wecom"], requireAuth, asyncRoute(async (req, res
   await enforceIamTenantPermission(req, res, next, req.method === "GET" ? "communication.read" : "communication.send");
 }));
 app.use(["/api/development-email", "/api/outbound-emails"], requireAuth, asyncRoute(async (req, res, next) => {
-  const readOnly = req.method === "GET" || req.path.endsWith("/draft");
+  const readOnly = req.method === "GET" || req.path.endsWith("/draft") || req.path === "/review";
   await enforceIamTenantPermission(req, res, next, readOnly ? "communication.read" : "communication.send");
 }));
 app.use([
@@ -1949,6 +1951,9 @@ function assertOutboundEmailRiskPolicy(
   user: ReturnType<typeof getStore>["users"][number],
   recipient: string
 ) {
+  assertDevelopmentEmailDraftStage(developmentEmailContext(store, {
+    ownerId: user.id, teamId: user.teamId, entityType: "lead", entityId: "", recipient
+  }), "daily_contact");
   const now = Date.now();
   const sentLogs = store.outboundEmailLogs.filter((item) =>
     item.ownerId === user.id
@@ -2031,6 +2036,13 @@ async function dispatchOutboundEmail(
     throw new OutboundEmailDispatchError(
       "上一请求的 SMTP 结果尚不能安全确认，系统已阻止重复发送；请先到已发送邮箱核对",
       "OUTBOUND_EMAIL_DISPATCH_UNCERTAIN"
+    );
+  }
+  const contentReview = reviewOutreachContent(input);
+  if (!contentReview.canSend) {
+    throw new OutboundEmailDispatchError(
+      contentReview.issues.filter((item) => item.severity === "block").map((item) => item.message).join("；"),
+      "OUTBOUND_EMAIL_CONTENT_INVALID", 400
     );
   }
   if (process.env.OUTBOUND_EMAIL_REQUIRE_DNS_AUTH === "true"
@@ -5410,6 +5422,9 @@ async function buildBackgroundResearch(user: SessionUser, body: z.infer<typeof b
         entityType,
         entityId: body.entityId,
         searchedAt: new Date().toISOString(),
+        facts,
+        opportunities,
+        nextAction,
         checks: sourceChecks,
         sources: externalSources.map((item) => ({ title: item.title, url: item.url, observedAt: item.observedAt, authority: item.authority }))
       },
@@ -5816,6 +5831,9 @@ app.post("/api/development-email/draft", requireAuth, asyncRoute(async (req, res
   }
   const companyProfile = companyProfileForTeam(req.user!.teamId);
   const readiness = developmentEmailReadiness(user, companyProfile);
+  const context = developmentEmailContext(store, { ownerId: req.user!.id, teamId: req.user!.teamId, entityType: body.entityType, entityId: body.entityId, recipient: entity.email });
+  try { assertDevelopmentEmailDraftStage(context, body.scenario); }
+  catch (error) { res.status(409).json({ message: error instanceof Error ? error.message : "请核对触达状态", context }); return; }
   const config = getAiConfig(req.user!, "emailDraft");
   const aiReady = Boolean(config && aiModelCanRun(config));
   if (body.requireAi && !aiReady) {
@@ -5863,6 +5881,7 @@ app.post("/api/development-email/draft", requireAuth, asyncRoute(async (req, res
       JSON.stringify({
         tone: body.tone,
         scenario: body.scenario,
+        contactContext: context,
         goal: body.goal,
         recipient: { company: entity.company, contact: entity.contactName, country: entity.country, context: entity.context },
         sender: { name: senderName, company: companyProfile.companyName, products: productFacts.length ? productFacts : companyProfile.productSummary, website: companyProfile.website },
@@ -5871,6 +5890,7 @@ app.post("/api/development-email/draft", requireAuth, asyncRoute(async (req, res
     ].join("\n");
     try {
       const parsed = extractJsonObject(await callAiModel(config, prompt, 10000)) as Record<string, unknown>;
+      if (typeof parsed.subject !== "string" || !parsed.subject.trim() || typeof parsed.body !== "string" || !parsed.body.trim()) throw new Error("AI 未返回有效主题和正文，请重新生成");
       if (typeof parsed.subject === "string" && parsed.subject.trim()) subject = parsed.subject.trim().slice(0, 160);
       if (typeof parsed.body === "string" && parsed.body.trim()) content = parsed.body.trim().slice(0, 6000);
       engine = config.name || config.model;
@@ -5899,6 +5919,7 @@ app.post("/api/development-email/draft", requireAuth, asyncRoute(async (req, res
     },
     readiness: {
       ...readiness,
+      context,
       aiReady,
       aiGenerated,
       aiConfigName: config?.name || config?.model || "",
@@ -5991,6 +6012,32 @@ app.post("/api/prospect-list/:id/development-email/draft", requireAuth, asyncRou
     products: selectedProducts,
     readiness: { ...developmentEmailReadiness(user, profile), aiReady }
   });
+}));
+
+app.post("/api/development-email/review", requireAuth, asyncRoute(async (req, res) => {
+  const body = z.object({
+    entityType: z.enum(["lead", "customer"]),
+    entityId: z.string().trim().min(1).max(120),
+    to: z.string().max(320), subject: z.string().max(160), body: z.string().max(6000)
+  }).parse(req.body);
+  const entity = developmentEmailEntity(req.user!, body.entityType, body.entityId);
+  if (!entity) { res.status(404).json({ message: "收件对象不存在或无权访问" }); return; }
+  const store = getStore();
+  await store.reloadProspectQualificationTeam?.(req.user!.teamId);
+  let eligibility: { allowed: boolean; message: string };
+  try {
+    assertCrmOutreachEligible(store, {
+      target: entity.lead ? { entityType: "lead", entity: entity.lead } : { entityType: "customer", entity: entity.customer! },
+      actorId: req.user!.id, channel: "email", recipient: body.to
+    });
+    const sender = store.users.find((item) => item.id === req.user!.id);
+    if (!sender) throw new Error("账号不存在");
+    assertOutboundEmailRiskPolicy(store, sender, body.to);
+    eligibility = { allowed: true, message: "当前客户联系资格检查通过；发送时仍会重新检查" };
+  } catch (error) {
+    eligibility = { allowed: false, message: error instanceof Error ? error.message : "联系资格尚未通过，请核对客户审核状态" };
+  }
+  res.json({ review: reviewOutreachContent(body), eligibility, checkedAt: new Date().toISOString() });
 }));
 
 app.post("/api/development-email/send", requireAuth, asyncRoute(async (req, res) => {
@@ -14409,24 +14456,24 @@ async function buildAgentDevelopmentEmail(actor: { id: string }, input: Record<s
   if (!entity) throw new Error("开发信对象不存在或当前账号无权访问");
   const profile = companyProfileForTeam(session.teamId);
   const readiness = developmentEmailReadiness(stored, profile);
+  const context = developmentEmailContext(getStore(), { ownerId: stored.id, teamId: session.teamId, entityType, entityId, recipient: entity.email });
   const senderName = stored.emailSenderName || stored.name;
   const signature = stored.emailSignature?.trim() || `Best regards,\n${senderName}`;
   const requestedSubject = agentInputText(input, "subject");
   const requestedBody = agentInputText(input, "body");
   const requestedTo = agentInputText(input, "to");
-  let subject = requestedSubject || `Potential cooperation with ${entity.company}`;
-  let body = requestedBody || [
-    `Dear ${entity.contactName},`,
-    "",
-    `I am ${senderName} from ${profile.companyName || "our company"}. We specialize in ${profile.productSummary || "products for international buyers"}.`,
-    "",
-    `I am reaching out to ${entity.company} regarding ${developmentEmailEnglishContext(entity.context)}. Would you be available for a brief conversation this week?`,
-    "",
-    signature,
-    profile.website ? `Website: ${profile.website}` : ""
-  ].filter(Boolean).join("\n");
+  const scenario = z.enum(["first_touch", "daily_contact", "holiday_greeting", "new_product", "custom_goal"]).catch("first_touch").parse(input.scenario);
+  const products = developmentEmailProducts(session, Array.isArray(input.productIds) ? input.productIds.filter((id): id is string => typeof id === "string") : []);
+  const template = developmentEmailBaseTemplate({ scenario, recipientCompany: entity.company, recipientName: entity.contactName,
+    senderName, senderCompany: profile.companyName || "[Company name]", productSummary: developmentEmailProductSummary(products, profile.productSummary),
+    outreachContext: developmentEmailEnglishContext(entity.context), outreachMarket: developmentEmailMarket(entity.country), signature,
+    websiteLine: profile.website ? `\nWebsite: ${profile.website}` : "" });
+  let subject = requestedSubject || template.subject;
+  let body = requestedBody || template.content;
   const config = getAiConfig(session, "emailDraft");
-  if (!requestedSubject && !requestedBody && aiConfigRuntimeReady(config)) {
+  let aiGenerated = false;
+  if (input.requireAi === true && !aiConfigRuntimeReady(config)) throw new Error("请先连接并启用本地 Codex Runner");
+  if (!requestedSubject && !requestedBody && input.requireAi === true && aiConfigRuntimeReady(config)) {
     try {
       const prompt = [
         "Write one concise B2B cold outreach email in English using only the supplied facts.",
@@ -14434,24 +14481,28 @@ async function buildAgentDevelopmentEmail(actor: { id: string }, input: Record<s
         "Return JSON only: {\"subject\":\"\",\"body\":\"\"}.",
         JSON.stringify({
           instruction: agentInputText(input, "instruction"),
+          contactContext: context,
+          scenario,
           tone: agentInputText(input, "tone", "professional"),
           recipient: { company: entity.company, contact: entity.contactName, country: entity.country, context: entity.context },
-          sender: { name: senderName, company: profile.companyName, products: profile.productSummary, website: profile.website },
+          sender: { name: senderName, company: profile.companyName, products: products.length ? developmentEmailProductFacts(products) : profile.productSummary, website: profile.website },
           signature
         })
       ].join("\n");
       const parsed = extractJsonObject(await callAiModel(config, prompt, 12_000)) as Record<string, unknown>;
+      if (typeof parsed.subject !== "string" || !parsed.subject.trim() || typeof parsed.body !== "string" || !parsed.body.trim()) throw new Error("AI 未返回有效主题和正文，请重新生成");
       if (typeof parsed.subject === "string" && parsed.subject.trim()) subject = parsed.subject.trim().slice(0, 160);
       if (typeof parsed.body === "string" && parsed.body.trim()) body = parsed.body.trim().slice(0, 6_000);
-    } catch {
-      // 模型不可用时保留基于真实 CRM 数据生成的安全模板。
+      aiGenerated = true;
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : "AI 撰写失败");
     }
   }
   return {
     stored,
     session,
     entity,
-    readiness,
+    readiness: { ...readiness, context, aiReady: aiConfigRuntimeReady(config), aiGenerated, aiConfigName: config?.name || config?.model || "", aiError: "" },
     draft: {
       entityType,
       entityId,
@@ -14462,7 +14513,7 @@ async function buildAgentDevelopmentEmail(actor: { id: string }, input: Record<s
       body,
       from: stored.outboundEmail || "",
       senderName,
-      engine: aiConfigRuntimeReady(config) ? (config!.name || config!.model) : "安全模板"
+      engine: aiGenerated ? (config!.name || config!.model) : "基础模板"
     }
   };
 }
@@ -15164,6 +15215,12 @@ const agentExecutionRuntime: AgentExecutionRuntime = {
     };
   },
   async draftDevelopmentEmail(actor, input) {
+    const { stored, session } = agentSessionUser(actor);
+    const entityType = agentInputText(input, "entityType") === "lead" ? "lead" : "customer";
+    const entityId = agentInputText(input, "entityId");
+    const entity = developmentEmailEntity(session, entityType, entityId);
+    if (!entity) throw new Error("开发信对象不存在或当前账号无权访问");
+    assertDevelopmentEmailDraftStage(developmentEmailContext(getStore(), { ownerId: stored.id, teamId: session.teamId, entityType, entityId, recipient: entity.email }), agentInputText(input, "scenario", "first_touch"));
     const prepared = await buildAgentDevelopmentEmail(actor, input);
     return {
       draft: prepared.draft,

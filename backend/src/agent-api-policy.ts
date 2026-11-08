@@ -62,6 +62,7 @@ const externalPatterns = [
 ];
 
 const readOnlyPostPatterns = [
+  /^\/api\/development-email\/review$/u,
   /^\/api\/agent\/tuning\/inspect$/u
 ];
 

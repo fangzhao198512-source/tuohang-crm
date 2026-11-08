@@ -49,7 +49,33 @@ const outreach = compileAgentSkillEnvelope("给当前客户写开发信并发送
   activeView: "development-email"
 });
 assert.ok(outreach.some((skill) => skill.id === "outreach"));
+assert.ok(outreach.some((skill) => skill.id === "development-email"));
 assert.ok(outreach.every((skill) => skill.instructions.length > 0));
+
+// A multi-step request must retain downstream workflows even when email terms
+// dominate lexical scoring. Explicit context limits must still be respected.
+const compoundGoal = "找德国买家，转成线索，写个性化开发信草稿并安排跟进";
+const compoundSpec = compileAgentGoalSpec(compoundGoal);
+compoundSpec.primaryDomain = "prospecting";
+compoundSpec.objectives = [
+  { id: "search", domain: "prospecting", action: "search", description: "寻找买家", completionCriteria: [] },
+  { id: "lead", domain: "leads", action: "create", description: "转成线索", completionCriteria: [] },
+  { id: "draft", domain: "outreach", action: "draft", description: "写个性化开发信", completionCriteria: [] }
+];
+const compound = selectAgentSkills(compoundGoal, { goalSpec: compoundSpec });
+for (const id of ["system-overview", "prospecting", "customer-lifecycle", "development-email", "outreach"]) {
+  assert.ok(compound.some((item) => item.id === id), `Missing compound workflow: ${id}`);
+}
+assert.ok(compound.length <= 6);
+assert.equal(new Set(compound.map((item) => item.id)).size, compound.length);
+const limited = selectAgentSkills(compoundGoal, { goalSpec: compoundSpec, limit: 2 });
+assert.equal(limited.length, 2);
+assert.equal(limited[0]?.id, "system-overview");
+assert.equal(limited[1]?.id, "prospecting");
+const plainDraft = selectAgentSkills("给这家公司写一封开发信");
+assert.ok(plainDraft.some((item) => item.id === "development-email"));
+assert.ok(plainDraft.some((item) => item.id === "outreach"));
+assert.deepEqual(selectAgentSkills("你好").map((item) => item.id), ["system-overview"]);
 
 const tradeDocuments = compileAgentSkillEnvelope("帮我给 Kanto Retail 的需求商机制作一个 PI，并下载", {
   activeView: "pipeline",

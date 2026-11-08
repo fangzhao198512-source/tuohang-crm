@@ -133,9 +133,11 @@ export function previewCustomerMaintenance(store: CrmStore, user: AgentActor, ra
     rules
   } as CustomerMaintenanceWatch;
   const findings = scanCustomerMaintenance(store, previewWatch, now);
+  const pendingCustomers = new Set(store.todos.filter((item) => item.ownerId === user.id && item.teamId === user.teamId
+    && !item.done && item.reminderRuleId?.startsWith("maintenance_watch:")).map((item) => item.customerId));
   return {
     matchedCount: findings.length,
-    creatableCount: Math.min(findings.length, rules.maxTodosPerRun),
+    creatableCount: Math.min(findings.filter((item) => !pendingCustomers.has(item.customerId)).length, rules.maxTodosPerRun),
     findings: findings.slice(0, 10),
     rules
   };
@@ -149,7 +151,7 @@ export async function createCustomerMaintenanceWatch(
   approvalStepId: string
 ) {
   const input = watchInputSchema.parse(rawInput);
-  const replay = store.customerMaintenanceWatches.find((item) => item.ownerId === user.id && item.approvalStepId === approvalStepId);
+  const replay = approvalStepId && store.customerMaintenanceWatches.find((item) => canAccess(item, user) && item.approvalStepId === approvalStepId);
   if (replay) return replay;
   const now = new Date().toISOString();
   const watch: CustomerMaintenanceWatch = {
@@ -214,16 +216,21 @@ export async function controlCustomerMaintenanceWatch(
 }
 
 export async function runCustomerMaintenanceWatch(store: CrmStore, watch: CustomerMaintenanceWatch, now = new Date()) {
+  if (watch.status !== "active") return { watch, findings: [], created: [], skippedCount: 0 };
   const findings = scanCustomerMaintenance(store, watch, now);
-  const selected = findings.slice(0, watch.rules.maxTodosPerRun);
   const created: Todo[] = [];
-  let skippedCount = Math.max(0, findings.length - selected.length);
-  for (const finding of selected) {
-    if (store.todos.some((item) => item.triggerKey === finding.triggerKey)) {
+  let skippedCount = 0;
+  for (const finding of findings) {
+    if (created.length >= watch.rules.maxTodosPerRun || store.todos.some((item) =>
+      item.triggerKey === finding.triggerKey
+      || (item.ownerId === watch.ownerId && item.teamId === watch.teamId
+        && item.customerId === finding.customerId && !item.done
+        && item.reminderRuleId?.startsWith("maintenance_watch:"))
+    )) {
       skippedCount += 1;
       continue;
     }
-    const customer = store.customers.find((item) => item.id === finding.customerId && item.ownerId === watch.ownerId);
+    const customer = store.customers.find((item) => item.id === finding.customerId && item.ownerId === watch.ownerId && item.teamId === watch.teamId);
     if (!customer) {
       skippedCount += 1;
       continue;
@@ -239,7 +246,7 @@ export async function runCustomerMaintenanceWatch(store: CrmStore, watch: Custom
       dueAt: localMinuteText(now),
       ownerId: watch.ownerId,
       teamId: watch.teamId,
-      related: `${customer.company} · ${finding.reason}${finding.playbookAction ? ` · 打法：${finding.playbookAction}` : ""}`,
+      related: `${customer.company} · ${finding.reason} · 下一步：${finding.playbookAction || "核对最近沟通与客户需求，由负责人确认跟进动作；已有回复交人工处理，拒绝或退信不自动外发"}`,
       done: false,
       impactAmount: customer.amount,
       createdAt: now.toISOString(),

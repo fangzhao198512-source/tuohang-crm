@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { developmentEmailContext, assertDevelopmentEmailDraftStage } from "./development-email-context.js";
+import { memoryStore, type CrmStore } from "./store.js";
+
+const store = { ...memoryStore, logs: [], outboundEmailLogs: [] } as CrmStore;
+const input = { ownerId: "owner", teamId: "team", entityType: "lead" as const, entityId: "lead", recipient: "buyer@example.test" };
+assert.equal(developmentEmailContext(store, input).stage, "not_contacted");
+store.outboundEmailLogs.push({ id: "mail", ownerId: input.ownerId, teamId: input.teamId, entityType: "lead", entityId: "lead", to: input.recipient, subject: "Earlier introduction", source: "test", messageId: "test", sentAt: "2026-11-01T00:00:00Z", createdAt: "2026-11-01T00:00:00Z", dispatchStatus: "sent" });
+assert.throws(() => assertDevelopmentEmailDraftStage(developmentEmailContext(store, input), "first_touch"), /已有发信/);
+assert.doesNotThrow(() => assertDevelopmentEmailDraftStage(developmentEmailContext(store, input), "daily_contact"));
+store.outboundEmailLogs[0].repliedAt = "2026-11-02T00:00:00Z";
+assert.throws(() => assertDevelopmentEmailDraftStage(developmentEmailContext(store, input), "daily_contact"), /人工处理/);
+assert.equal(developmentEmailContext(store, { ...input, ownerId: "other" }).stage, "not_contacted");
+assert.equal(developmentEmailContext(store, { ...input, teamId: "other" }).stage, "not_contacted");
+delete store.outboundEmailLogs[0].repliedAt;
+store.outboundEmailLogs[0].dispatchStatus = "uncertain";
+assert.throws(() => assertDevelopmentEmailDraftStage(developmentEmailContext(store, input), "daily_contact"), /待核实/);
+store.logs.push({ id: "research", ownerId: input.ownerId, teamId: input.teamId, actorId: input.ownerId, actorName: "test", level: "success", category: "system", action: "ai_background_research", message: "test", createdAt: "2026-11-01T00:00:00Z", meta: { entityType: input.entityType, entityId: input.entityId, sources: [{ title: "Official site", url: "https://example.test" }, { url: "javascript:alert(1)" }] } });
+assert.equal(developmentEmailContext(store, input).research.sources.length, 1);
+store.logs[0].meta.facts = [{ label: "主营业务", value: "Industrial ventilation" }];
+assert.equal(developmentEmailContext(store, input).research.facts[0]?.value, "Industrial ventilation");
+assert.equal(developmentEmailContext(store, { ...input, ownerId: "other" }).research.sources.length, 0);
+console.log(JSON.stringify({ ok: true, contactStage: true, ownerScopedEvidence: true, noRepeatFirstTouch: true }));

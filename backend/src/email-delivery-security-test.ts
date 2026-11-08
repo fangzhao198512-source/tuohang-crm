@@ -67,6 +67,13 @@ try {
   };
 
   setOutboundEmailDispatchObserverForTest(() => { dispatchCount += 1; });
+  const unsafe = await request("/api/profile/send-development-email", {
+    method: "POST", headers, body: JSON.stringify({ ...payload, body: "Hello [Company name], could you share your requirements?", requestId: "unsafe-placeholder-test" })
+  });
+  assert.equal(unsafe.response.status, 400);
+  assert.equal(unsafe.json.errorCode, "OUTBOUND_EMAIL_CONTENT_INVALID");
+  assert.equal(dispatchCount, 0, "Unresolved placeholders must be blocked before SMTP");
+  assert.equal(store.outboundEmailLogs.some((item) => item.requestId === "unsafe-placeholder-test"), false);
   const first = await request("/api/profile/send-development-email", {
     method: "POST", headers, body: JSON.stringify(payload)
   });
@@ -193,6 +200,13 @@ try {
     && item.relatedType === "email_return"
     && item.relatedId === replyLog.messageId
   ));
+  const dispatchedBeforeReplyRetry = dispatchCount;
+  const stopped = await request("/api/profile/send-development-email", {
+    method: "POST", headers, body: JSON.stringify({ ...payload, to: replyLog.to, requestId: "must-stop-after-reply" })
+  });
+  assert.equal(stopped.response.ok, false);
+  assert.match(String(stopped.json.message), /人工处理/);
+  assert.equal(dispatchCount, dispatchedBeforeReplyRetry, "Reply stop must run before SMTP");
 
   console.log("Email delivery security tests passed");
 } finally {

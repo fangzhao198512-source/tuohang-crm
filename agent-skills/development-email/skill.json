@@ -1,0 +1,37 @@
+{
+  "id": "development-email",
+  "name": "开发信撰写与质量检查",
+  "version": "1.0.0-local",
+  "category": "outreach",
+  "description": "按真实背景、收件人角色和触达历史生成并检查单客户开发信，适配本地草稿接口。",
+  "status": "active",
+  "priority": 84,
+  "triggers": [
+    "写开发信",
+    "生成开发信",
+    "开发信质量",
+    "个性化开发信"
+  ],
+  "keywords": [
+    "开发信",
+    "背调",
+    "草稿",
+    "收件人",
+    "首触"
+  ],
+  "modules": [
+    "development-email"
+  ],
+  "toolRefs": [
+    "research.run_background",
+    "outreach.draft_development_email",
+    "ui.open_development_email",
+    "api.catalog",
+    "api.read"
+  ],
+  "sourceType": "repository",
+  "acquisitionMethod": "GoodJob 上游流程按本地接口适配",
+  "homepageUrl": "https://github.com/huangguojia/GoodJob",
+  "author": "GoodJob / 本地适配",
+  "license": "Apache-2.0"
+}

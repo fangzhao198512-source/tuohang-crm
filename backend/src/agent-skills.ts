@@ -99,11 +99,11 @@ function semanticOverlap(left: Set<string>, right: Set<string>) {
   return matches / Math.max(1, Math.min(left.size, right.size));
 }
 
-function goalDomainMatchesSkill(skill: AgentSkill, goalSpec?: AgentGoalSpec) {
-  if (!goalSpec) return false;
+function domainMatchesSkill(skill: AgentSkill, domain: AgentGoalSpec["primaryDomain"]) {
   const aliases: Partial<Record<AgentGoalSpec["primaryDomain"], string[]>> = {
     customers: ["customers", "customer-pool"],
     leads: ["leads"],
+    todos: ["customers"],
     deals: ["pipeline", "deals", "customers"],
     documents: ["documents", "pipeline"],
     prospecting: ["lead-finder", "prospect-list", "prospecting"],
@@ -114,7 +114,7 @@ function goalDomainMatchesSkill(skill: AgentSkill, goalSpec?: AgentGoalSpec) {
     "sales-training": ["sales-distillation", "sales-training"],
     knowledge: ["knowledge", "agent-skills"]
   };
-  const expected = aliases[goalSpec.primaryDomain] || [goalSpec.primaryDomain];
+  const expected = aliases[domain] || [domain];
   return expected.some((item) => skill.modules.includes(item) || skill.category === item);
 }
 
@@ -157,11 +157,17 @@ function skillScore(
   const overlap = semanticOverlap(queryTerms, skillTerms);
   if (overlap >= 0.08) {
     score += Math.min(10, Math.round(overlap * 24));
-    reasons.push(`语义重合：${Math.round(overlap * 100)}%`);
+    reasons.push(`词语重合：${Math.round(overlap * 100)}%`);
   }
-  if (goalDomainMatchesSkill(skill, goalSpec)) {
+  if (goalSpec && domainMatchesSkill(skill, goalSpec.primaryDomain)) {
     score += 16;
     reasons.push(`目标域：${goalSpec?.primaryDomain}`);
+  }
+  const secondaryDomains = [...new Set(goalSpec?.objectives.map((item) => item.domain) || [])]
+    .filter((domain) => domain !== goalSpec?.primaryDomain && domainMatchesSkill(skill, domain));
+  if (secondaryDomains.length) {
+    score += 12;
+    reasons.push(`后续目标域：${secondaryDomains.join("、")}`);
   }
   if (activeView && (skill.modules.includes(activeView) || skill.modules.includes("all"))) {
     score += 3;
@@ -176,7 +182,12 @@ export function rankAgentSkills(
 ) {
   const skills = listAgentSkills();
   const system = skills.find((skill) => skill.id === "system-overview");
-  const limit = Math.max(1, Math.min(4, context.limit || 3));
+  const domains = [...new Set(context.goalSpec
+    ? [context.goalSpec.primaryDomain, ...context.goalSpec.objectives.map((item) => item.domain)]
+    : [])];
+  // Compound goals need room for downstream workflows and the email safety pair.
+  const defaultLimit = domains.length > 1 ? Math.min(6, domains.length + 3) : 3;
+  const limit = Math.max(1, Math.min(6, context.limit || defaultLimit));
   const systemMatch: AgentSkillMatch[] = system
     ? [{ skill: system, score: 100, reasons: ["系统基础 Skill"] }]
     : [];
@@ -184,9 +195,35 @@ export function rankAgentSkills(
     .filter((skill) => skill.id !== "system-overview")
     .map((skill) => ({ skill, ...skillScore(skill, goal, context.activeView || "", context.goalSpec) }))
     .filter((item) => item.score >= 4)
-    .sort((left, right) => right.score - left.score || right.skill.priority - left.skill.priority)
-    .slice(0, Math.max(0, limit - systemMatch.length));
-  return [...systemMatch, ...matched];
+    .sort((left, right) => right.score - left.score || right.skill.priority - left.skill.priority);
+  const selected: AgentSkillMatch[] = [];
+  const add = (match: AgentSkillMatch | undefined) => {
+    if (match && selected.length < limit - systemMatch.length
+      && !selected.some((item) => item.skill.id === match.skill.id)) selected.push(match);
+  };
+  // Reserve coverage before filling by score: repeated outreach words must not
+  // crowd out a requested customer conversion or document workflow.
+  for (const domain of domains) add(matched.find((item) => domainMatchesSkill(item.skill, domain)));
+  for (const item of matched) add(item);
+  // Drafting guidance and external-send rules belong together. This does not
+  // grant sending permission; the existing tool policy still checks every call.
+  if (selected.some((item) => ["development-email", "outreach"].includes(item.skill.id))) {
+    for (const id of ["development-email", "outreach"]) {
+      if (selected.some((item) => item.skill.id === id)) continue;
+      const skill = skills.find((item) => item.id === id);
+      if (!skill) continue;
+      const pair = { skill, score: 0, reasons: ["开发信撰写与触达规则联动"] };
+      if (selected.length < limit - systemMatch.length) add(pair);
+      else {
+        const replaceable = [...selected].reverse().find((item) =>
+          !["development-email", "outreach"].includes(item.skill.id)
+          && !domains.some((domain) => domainMatchesSkill(item.skill, domain)
+            && selected.filter((other) => domainMatchesSkill(other.skill, domain)).length === 1));
+        if (replaceable) selected[selected.indexOf(replaceable)] = pair;
+      }
+    }
+  }
+  return [...systemMatch, ...selected];
 }
 
 export function selectAgentSkills(

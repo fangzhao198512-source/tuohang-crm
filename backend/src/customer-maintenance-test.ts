@@ -54,7 +54,25 @@ async function main() {
   assert.equal(store.todos.length, beforeTodos + firstRun.created.length);
   assert.ok(firstRun.created.every((item) => item.ownerId === owner.id && item.triggerKey?.startsWith(`maintenance:${watch.id}:`)));
   const secondRun = await runCustomerMaintenanceWatch(store, watch, new Date("2026-07-19T09:00:00.000Z"));
-  assert.equal(secondRun.created.length, 0);
+  assert.ok(secondRun.created.every((todo) => !firstRun.created.some((previous) => previous.customerId === todo.customerId)));
+
+  // Existing top-priority findings must not starve the rest of the list.
+  const tailStore = isolatedStore();
+  const sample = tailStore.customers.find((item) => item.ownerId === owner.id)!;
+  tailStore.customers = Array.from({ length: 5 }, (_, index) => ({ ...structuredClone(sample), id: `tail_${index}`, company: `Tail ${index}`, health: 10, ownerId: owner.id, teamId: owner.teamId, poolStatus: "private" as const }));
+  tailStore.todos = [];
+  const tailWatch = await createCustomerMaintenanceWatch(tailStore, owner, { rules }, "", "tail_approval");
+  const tailRuns = [];
+  for (let index = 0; index < 3; index += 1) tailRuns.push(await runCustomerMaintenanceWatch(tailStore, tailWatch));
+  assert.deepEqual(tailRuns.map((run) => run.created.length), [2, 2, 1]);
+  assert.equal(new Set(tailStore.todos.map((todo) => todo.customerId)).size, 5);
+  assert.ok(tailStore.todos.every((todo) => todo.related.includes("下一步：")));
+  tailStore.customers.forEach((customer) => { customer.health = 5; });
+  assert.equal((await runCustomerMaintenanceWatch(tailStore, tailWatch)).created.length, 0, "changed score must not duplicate a pending maintenance todo");
+  const pausedTodoCount = tailStore.todos.length;
+  await controlCustomerMaintenanceWatch(tailStore, owner, tailWatch.id, "pause");
+  assert.equal((await runCustomerMaintenanceWatch(tailStore, tailWatch)).created.length, 0);
+  assert.equal(tailStore.todos.length, pausedTodoCount);
 
   await controlCustomerMaintenanceWatch(store, owner, watch.id, "pause");
   assert.equal(watch.status, "paused");
